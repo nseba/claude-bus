@@ -174,16 +174,67 @@ func EnsureToken(dir string) (string, error) {
 	return t, nil
 }
 
-// ClientToken returns the token a client should send: CLAUDE_BUS_TOKEN, then
-// CLAUDE_BUS_TOKEN_FILE, then <data dir>/token.
+// Client is the optional client config file (ClientConfigPath). Environment
+// variables take precedence over it. It exists mainly for containers that
+// were created before claude-bus was set up and so lack the env vars.
+type Client struct {
+	URL       string `toml:"url"`
+	TokenFile string `toml:"token_file"`
+	Host      string `toml:"host"`
+}
+
+// ClientConfigPath is $CLAUDE_BUS_CLIENT_CONFIG, else <config dir>/claude-bus/client.toml
+// ($XDG_CONFIG_HOME or ~/.config).
+func ClientConfigPath() string {
+	if p := os.Getenv("CLAUDE_BUS_CLIENT_CONFIG"); p != "" {
+		return p
+	}
+	dir := os.Getenv("XDG_CONFIG_HOME")
+	if dir == "" {
+		home, _ := os.UserHomeDir()
+		dir = filepath.Join(home, ".config")
+	}
+	return filepath.Join(dir, "claude-bus", "client.toml")
+}
+
+// LoadClient reads the client config file; a missing or broken file yields zero values.
+func LoadClient() Client {
+	var c Client
+	if b, err := os.ReadFile(ClientConfigPath()); err == nil {
+		_, _ = toml.Decode(string(b), &c)
+	}
+	return c
+}
+
+// ContainerShareDir is where devcontainers mount the host's share directory.
+const ContainerShareDir = "/opt/claude-bus"
+
+// ClientTokenFile returns the token file a client reads when CLAUDE_BUS_TOKEN is unset:
+// $CLAUDE_BUS_TOKEN_FILE, client.toml token_file, /opt/claude-bus/token inside a
+// container (if present), then <data dir>/token.
+func ClientTokenFile() string {
+	if p := os.Getenv("CLAUDE_BUS_TOKEN_FILE"); p != "" {
+		return p
+	}
+	if p := LoadClient().TokenFile; p != "" {
+		return p
+	}
+	if InContainer() {
+		p := filepath.Join(ContainerShareDir, "token")
+		if _, err := os.Stat(p); err == nil {
+			return p
+		}
+	}
+	return filepath.Join(DataDir(), "token")
+}
+
+// ClientToken returns the token a client should send: CLAUDE_BUS_TOKEN, else
+// the contents of ClientTokenFile.
 func ClientToken() (string, error) {
 	if t := strings.TrimSpace(os.Getenv("CLAUDE_BUS_TOKEN")); t != "" {
 		return t, nil
 	}
-	p := os.Getenv("CLAUDE_BUS_TOKEN_FILE")
-	if p == "" {
-		p = filepath.Join(DataDir(), "token")
-	}
+	p := ClientTokenFile()
 	b, err := os.ReadFile(p)
 	if err != nil {
 		return "", fmt.Errorf("no token: set CLAUDE_BUS_TOKEN or create %s", p)
@@ -191,10 +242,20 @@ func ClientToken() (string, error) {
 	return strings.TrimSpace(string(b)), nil
 }
 
-// ClientURL returns CLAUDE_BUS_URL or the default.
+// ContainerURL is the default bus URL inside a container.
+const ContainerURL = "http://host.docker.internal:7777"
+
+// ClientURL returns CLAUDE_BUS_URL, client.toml url, the container default
+// inside a container, else DefaultURL.
 func ClientURL() string {
 	if u := strings.TrimRight(os.Getenv("CLAUDE_BUS_URL"), "/"); u != "" {
 		return u
+	}
+	if u := strings.TrimRight(LoadClient().URL, "/"); u != "" {
+		return u
+	}
+	if InContainer() {
+		return ContainerURL
 	}
 	return DefaultURL
 }
@@ -302,6 +363,9 @@ func GitBranch(dir string) string {
 // CLAUDE_BUS_HOST overrides.
 func HostName() string {
 	if h := os.Getenv("CLAUDE_BUS_HOST"); h != "" {
+		return h
+	}
+	if h := LoadClient().Host; h != "" {
 		return h
 	}
 	if InContainer() {

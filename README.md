@@ -163,52 +163,84 @@ the basename of the git root.
 Containers reach the host daemon over TCP at `host.docker.internal:7777`.
 Unix sockets bind-mounted from macOS are unreliable, so they aren't used.
 
-On the host, run `make install-macos` once. Then merge
-[`deploy/devcontainer/devcontainer.snippet.jsonc`](deploy/devcontainer/devcontainer.snippet.jsonc)
+On the host, run `make install-macos` once. Besides installing the daemon, it
+fills `~/.local/share/claude-bus/` with:
+
+- the Linux binaries (`dist/claude-bus-linux-{arm64,amd64}`)
+- `install.sh`
+- a copy of the token (mode 0600)
+
+Containers mount only this directory, read-only.
+
+Merge [`deploy/devcontainer/devcontainer.snippet.jsonc`](deploy/devcontainer/devcontainer.snippet.jsonc)
 into `.devcontainer/devcontainer.json`:
 
 ```jsonc
 {
+  "initializeCommand": "mkdir -p \"$HOME/.local/share/claude-bus\"",
+  "mounts": [
+    "source=${localEnv:HOME}/.local/share/claude-bus,target=/opt/claude-bus,type=bind,readonly"
+  ],
   "containerEnv": {
     "CLAUDE_BUS_URL": "http://host.docker.internal:7777",
-    "CLAUDE_BUS_TOKEN_FILE": "/run/claude-bus/token",
     "CLAUDE_BUS_HOST": "devc:${localWorkspaceFolderBasename}"
   },
-  "mounts": [
-    "source=${localEnv:HOME}/.local/share/claude-bus,target=/opt/claude-bus,type=bind,readonly",
-    "source=${localEnv:HOME}/Library/Application Support/claude-bus/token,target=/run/claude-bus/token,type=bind,readonly"
-  ],
   "runArgs": ["--add-host=host.docker.internal:host-gateway"],
-  "postCreateCommand": "bash /opt/claude-bus/install.sh"
+  "postStartCommand": "[ -f /opt/claude-bus/install.sh ] && bash /opt/claude-bus/install.sh || true"
 }
 ```
 
+For Docker Compose based devcontainers, add the volume to the service instead:
+`- ${HOME}/.local/share/claude-bus:/opt/claude-bus:ro`.
+
 How the pieces fit:
 
-- **`install.sh`** copies the right `linux/arm64` or `linux/amd64` binary from
-  the mounted share to `/usr/local/bin`, or to `~/.local/bin` when it lacks
-  root. If the share is missing, it downloads the binary from the GitHub
-  release. It then runs `claude-bus install-hooks --user` and `claude-bus doctor`
-  inside the container, and never fails the container build.
-- **The token** comes from the read-only file mount. If your editor is started
-  from an environment that exports it, you can use
-  `"CLAUDE_BUS_TOKEN": "${localEnv:CLAUDE_BUS_TOKEN}"` instead.
-- **`--add-host`** is only needed for engines other than Docker Desktop, such
-  as Linux Docker, Colima or Podman. With Docker Desktop it is harmless.
-- **Shared `~/.claude`.** If your container bind-mounts the host's `~/.claude`,
-  don't run `install-hooks --user` inside it, because it would rewrite the
-  host's hook paths. Set `CLAUDE_BUS_SKIP_HOOKS=1` and use
-  `install-hooks --project` in the repo instead, which relies on the bare
-  `claude-bus` command found via `PATH` in both places.
+- **`initializeCommand`** runs on the host. It creates the share directory, so
+  the bind mount can't fail container creation for teammates who don't use
+  claude-bus. For them the share stays empty, and the `postStartCommand`
+  does nothing.
+- **`install.sh`** copies the right binary to `/usr/local/bin`, or to
+  `~/.local/bin` when it lacks root. If the share is empty, it downloads the
+  binary from the GitHub release. It links `~/.local/bin/claude-bus`, runs
+  `claude-bus install-hooks --user` and `claude-bus doctor`, and never fails the
+  container. It is idempotent, which is why it runs as a `postStartCommand`:
+  that way it also runs after a `postCreateCommand` that rewrites
+  `~/.claude/settings.json`.
+- **Container defaults.** Inside a container, claude-bus defaults to
+  `http://host.docker.internal:7777` and to the token at `/opt/claude-bus/token`.
+  The `containerEnv` entries are optional, though `CLAUDE_BUS_HOST` gives the
+  container a readable name in `who`.
+- **`--add-host`** is only needed for engines other than Docker Desktop and
+  OrbStack, such as Linux Docker, Colima or Podman. With those two it is
+  harmless.
 
-To update a running container without rebuilding it:
+**Shared or copied `~/.claude/settings.json`.** Some devcontainer setups copy
+or merge the host's Claude settings into the container. When the binary lives
+in `~/.local/bin`, `install-hooks --user` writes the hook command in a portable
+form:
 
-```sh
-make share                                         # on the host: refresh the binaries
-docker exec -it <container> bash /opt/claude-bus/install.sh
+```
+"$HOME/.local/bin/claude-bus" hook SessionStart 2>/dev/null || true
 ```
 
-Restart the Claude session in the container afterwards so it reloads its hooks.
+`$HOME` expands where the hook runs, and `install.sh` creates
+`~/.local/bin/claude-bus` in the container, so one settings file works on both
+sides. On a machine without the binary, the hook is a silent no-op.
+
+**Containers created before claude-bus was set up** have neither the mount nor
+the env vars. Set them up in place like this:
+
+```sh
+C=<container>; U=<container user, e.g. vscode>
+docker cp ~/.local/share/claude-bus/dist/claude-bus-linux-arm64 $C:/tmp/claude-bus
+docker exec -u 0 $C install -m 755 /tmp/claude-bus /usr/local/bin/claude-bus
+docker exec -u $U $C sh -c 'mkdir -p ~/.local/bin ~/.config/claude-bus ~/.local/share/claude-bus && ln -sfn /usr/local/bin/claude-bus ~/.local/bin/claude-bus'
+docker cp ~/.local/share/claude-bus/token $C:/tmp/cb-token
+docker exec -u 0 $C sh -c "install -m 600 -o $U /tmp/cb-token /home/$U/.local/share/claude-bus/token && rm /tmp/cb-token"
+docker exec -u $U $C sh -c 'printf "host = \"devc:my-project\"\n" > ~/.config/claude-bus/client.toml && claude-bus install-hooks --user && claude-bus doctor'
+```
+
+Restart the Claude sessions in the container afterwards so they load the hooks.
 
 ## Using the bus
 
@@ -329,12 +361,21 @@ Environment variables:
 |---|---|
 | `CLAUDE_BUS_URL` | Daemon URL (default `http://127.0.0.1:7777`). |
 | `CLAUDE_BUS_TOKEN` | Bearer token. |
-| `CLAUDE_BUS_TOKEN_FILE` | Token file, used when `CLAUDE_BUS_TOKEN` is unset. Defaults to `<data dir>/token`. |
+| `CLAUDE_BUS_TOKEN_FILE` | Token file, used when `CLAUDE_BUS_TOKEN` is unset. Defaults to `<data dir>/token`, or `/opt/claude-bus/token` in a container. |
 | `CLAUDE_BUS_SESSION` | Session id for CLI calls. |
 | `CLAUDE_BUS_HOST` | Host label shown in `who`. Defaults to `host`, or the container's host name inside a container. |
 | `CLAUDE_BUS_DATA_DIR` | Daemon data directory. |
 | `CLAUDE_BUS_LOG_DIR` | Hook log and state directory. Defaults to `~/Library/Logs/claude-bus` on macOS. |
 | `CLAUDE_BUS_ON_UNAVAILABLE` | Default for `run --on-unavailable`. |
+| `CLAUDE_BUS_CLIENT_CONFIG` | Client config file. Defaults to `~/.config/claude-bus/client.toml`. |
+
+The optional client config file can set `url`, `token_file` and `host`. It is
+useful where you can't set environment variables, such as an already running
+container. Environment variables take precedence over it.
+
+Inside a container (detected by `/.dockerenv` or devcontainer variables), the
+defaults change: the URL becomes `http://host.docker.internal:7777`, and the
+token file becomes `/opt/claude-bus/token` if it exists.
 
 The REST API and the MCP tools are documented in [docs/api.md](docs/api.md).
 
@@ -396,14 +437,15 @@ time would go stale.
 | Container can't resolve `host.docker.internal` | Add `--add-host=host.docker.internal:host-gateway` to `runArgs`. |
 | No digest at session start | Check that `~/.claude/settings.json` contains the hooks, and look at `~/Library/Logs/claude-bus/hooks.log`. |
 | MCP tools missing | Run `claude mcp list` and check `claude-bus mcp-headers` prints an `Authorization` header. |
-| Rotate the token | Delete `<data dir>/token`, restart the daemon and recreate the containers. The token mount follows the file. |
+| Rotate the token | Delete `<data dir>/token`, run `make restart-macos`, then `make share` to refresh the copy that containers read. |
 
 ### Manual check: host session and devcontainer session
 
 1. On the host, `cd` into a repo that has a `.bus.toml` (for example
    `project = "demo"`) and start `claude`.
 2. Open the same repo in a devcontainer that uses the snippet above. Inside the
-   container, run `claude-bus doctor` and check that every line says `ok`.
+   container, run `claude-bus doctor` and check that every client and daemon
+   line says `ok`.
    Then start `claude` there.
 3. In a host terminal run `claude-bus who proj:demo`. Both sessions should be
    listed, the container one with host `devc:<folder>`.

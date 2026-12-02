@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 # Installs claude-bus inside a devcontainer and wires it into Claude Code.
+# Safe to run on every container start (idempotent).
 #
 # Binary source, in order:
 #   1. $CLAUDE_BUS_SHARE/dist/claude-bus-linux-<arch>  (host dir bind-mounted read-only;
@@ -62,6 +63,13 @@ else
   install -m 755 "$tmp" "$dest/claude-bus"
 fi
 log "installed $dest/claude-bus ($("$dest/claude-bus" --version 2>/dev/null))"
+
+# Hooks in user settings call "$HOME/.local/bin/claude-bus" so the same
+# settings.json works on the host and here; make sure that path exists.
+if [ "$dest" != "$HOME/.local/bin" ]; then
+  mkdir -p "$HOME/.local/bin"
+  ln -sfn "$dest/claude-bus" "$HOME/.local/bin/claude-bus"
+fi
 
 if [ "${CLAUDE_BUS_SKIP_HOOKS:-0}" != 1 ]; then
   "$dest/claude-bus" install-hooks --user || log "install-hooks failed (run it manually later)"

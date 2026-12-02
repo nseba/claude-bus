@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"time"
 )
@@ -27,8 +28,19 @@ var installEvents = []struct {
 // hookMarker identifies entries we own when merging.
 const hookMarker = " hook "
 
-// HookCommand returns the command line for an event.
+// PortableBin is the hook binary path written into user settings when the
+// binary lives in ~/.local/bin. The shell expands $HOME where the hook runs,
+// so one settings.json works on the host and in devcontainers that copy the
+// host's settings (the container installs the binary at the same relative path).
+const PortableBin = "$HOME/.local/bin/claude-bus"
+
+// HookCommand returns the command line for an event. A $HOME-relative binary
+// is double-quoted so it expands, and guarded so a machine without the binary
+// stays silent instead of reporting a hook error.
 func HookCommand(bin, event string) string {
+	if strings.HasPrefix(bin, "$HOME/") {
+		return `"` + bin + `"` + hookMarker + event + " 2>/dev/null || true"
+	}
 	return shellQuote(bin) + hookMarker + event
 }
 
@@ -39,10 +51,10 @@ func shellQuote(s string) string {
 	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
 }
 
+var oursRe = regexp.MustCompile(`claude-bus['"]? hook (SessionStart|UserPromptSubmit|PostToolUse|Stop|SessionEnd)\b`)
+
 // isOurs reports whether a hook command was written by claude-bus.
-func isOurs(cmd string) bool {
-	return strings.Contains(cmd, "claude-bus"+hookMarker) || strings.Contains(cmd, "claude-bus'"+hookMarker)
-}
+func isOurs(cmd string) bool { return oursRe.MatchString(cmd) }
 
 // MergeHooks adds our hook entries to a settings document, replacing any
 // previous claude-bus entries and leaving everything else untouched.
@@ -167,12 +179,15 @@ func WriteJSONFile(path string, v any) (string, error) {
 			return "", err
 		}
 	}
-	b, err := json.MarshalIndent(v, "", "  ")
-	if err != nil {
+	var buf bytes.Buffer
+	enc := json.NewEncoder(&buf)
+	enc.SetEscapeHTML(false)
+	enc.SetIndent("", "  ")
+	if err := enc.Encode(v); err != nil {
 		return "", err
 	}
 	tmp := path + ".claude-bus.tmp"
-	if err := os.WriteFile(tmp, append(b, '\n'), mode); err != nil {
+	if err := os.WriteFile(tmp, buf.Bytes(), mode); err != nil {
 		return "", err
 	}
 	return backup, os.Rename(tmp, path)

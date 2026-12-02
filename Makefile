@@ -8,6 +8,7 @@ PLATFORMS := linux/amd64 linux/arm64 darwin/amd64 darwin/arm64
 
 PREFIX      ?= $(HOME)/.local
 SHARE_DIR   ?= $(HOME)/.local/share/claude-bus
+DATA_DIR    ?= $(HOME)/Library/Application Support/claude-bus
 AGENT_PLIST := $(HOME)/Library/LaunchAgents/com.claude-bus.plist
 LOG_DIR     := $(HOME)/Library/Logs/claude-bus
 UID         := $(shell id -u)
@@ -45,6 +46,8 @@ share: cross
 	cp $(DIST)/$(BINARY)-linux-amd64 $(DIST)/$(BINARY)-linux-arm64 $(SHARE_DIR)/dist/
 	cp deploy/devcontainer/install.sh $(SHARE_DIR)/install.sh
 	chmod 755 $(SHARE_DIR)/install.sh $(SHARE_DIR)/dist/*
+	@# token copy for containers (they mount only this directory); refreshed on every `make share`
+	@if [ -f "$(DATA_DIR)/token" ]; then install -m 600 "$(DATA_DIR)/token" $(SHARE_DIR)/token; else echo "note: no token yet; run make share again after the daemon's first start"; fi
 	@echo "devcontainer share ready in $(SHARE_DIR)"
 
 install-macos: build share
@@ -56,6 +59,7 @@ install-macos: build share
 	@for i in 1 2 3 4 5 6 7 8 9 10; do launchctl print gui/$(UID)/com.claude-bus >/dev/null 2>&1 || break; sleep 0.5; done
 	launchctl bootstrap gui/$(UID) $(AGENT_PLIST)
 	@sleep 1
+	@if [ -f "$(DATA_DIR)/token" ]; then install -m 600 "$(DATA_DIR)/token" $(SHARE_DIR)/token; fi
 	@$(PREFIX)/bin/$(BINARY) doctor || true
 	@echo
 	@echo "Next: $(PREFIX)/bin/$(BINARY) install-hooks --user"

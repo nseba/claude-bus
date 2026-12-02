@@ -71,6 +71,7 @@ func ctx() context.Context { return context.Background() }
 
 func printJSON(v any) error {
 	enc := json.NewEncoder(os.Stdout)
+	enc.SetEscapeHTML(false)
 	enc.SetIndent("", "  ")
 	return enc.Encode(v)
 }

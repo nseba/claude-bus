@@ -1,24 +1,26 @@
 // Merge these keys into your .devcontainer/devcontainer.json.
-// Prerequisite on the macOS host: `make install-macos` (runs the daemon and
-// fills ~/.local/share/claude-bus with the Linux binaries and install.sh).
+// Prerequisite on the macOS host: `make install-macos`. It runs the daemon and
+// fills ~/.local/share/claude-bus with the Linux binaries, install.sh and a
+// copy of the token (mode 0600).
 {
+  // Create the share dir on hosts without claude-bus, so the bind mount below
+  // never fails container creation for teammates who don't use it.
+  // (If you already have an initializeCommand, prepend this to it.)
+  "initializeCommand": "mkdir -p \"$HOME/.local/share/claude-bus\"",
+  "mounts": [
+    "source=${localEnv:HOME}/.local/share/claude-bus,target=/opt/claude-bus,type=bind,readonly"
+  ],
   "containerEnv": {
-    // Docker Desktop resolves host.docker.internal to the macOS host.
+    // Optional. Inside a container claude-bus defaults to
+    // http://host.docker.internal:7777 and /opt/claude-bus/token.
     "CLAUDE_BUS_URL": "http://host.docker.internal:7777",
-    // Token: read-only mount of the host's token file (see "mounts").
-    // Alternative: "CLAUDE_BUS_TOKEN": "${localEnv:CLAUDE_BUS_TOKEN}" if the
-    // variable is exported in the environment that starts your editor.
-    "CLAUDE_BUS_TOKEN_FILE": "/run/claude-bus/token",
     // How this container shows up in `claude-bus who`.
     "CLAUDE_BUS_HOST": "devc:${localWorkspaceFolderBasename}"
   },
-  "mounts": [
-    "source=${localEnv:HOME}/.local/share/claude-bus,target=/opt/claude-bus,type=bind,readonly",
-    "source=${localEnv:HOME}/Library/Application Support/claude-bus/token,target=/run/claude-bus/token,type=bind,readonly"
-  ],
-  // Needed only for engines other than Docker Desktop (Linux Docker, Colima, Podman).
+  // Needed only for engines other than Docker Desktop / OrbStack (Linux Docker, Colima, Podman).
   "runArgs": ["--add-host=host.docker.internal:host-gateway"],
   // Installs the linux/arm64 or linux/amd64 binary and runs `claude-bus install-hooks --user`.
-  // If you already have a postCreateCommand, chain it: "your-cmd && bash /opt/claude-bus/install.sh"
-  "postCreateCommand": "bash /opt/claude-bus/install.sh"
+  // It's a postStartCommand so it runs after any postCreateCommand that rewrites
+  // ~/.claude/settings.json. It is idempotent and does nothing if the share is empty.
+  "postStartCommand": "[ -f /opt/claude-bus/install.sh ] && bash /opt/claude-bus/install.sh || true"
 }

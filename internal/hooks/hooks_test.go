@@ -44,6 +44,18 @@ func TestMergeHooksPreservesOthersAndIsIdempotent(t *testing.T) {
 	}
 }
 
+func TestPortableHookCommand(t *testing.T) {
+	c := HookCommand(PortableBin, "SessionStart")
+	if c != `"$HOME/.local/bin/claude-bus" hook SessionStart 2>/dev/null || true` || !isOurs(c) {
+		t.Fatal(c)
+	}
+	s := MergeHooks(MergeHooks(nil, "/old/abs/claude-bus"), PortableBin)
+	groups := s["hooks"].(map[string]any)["SessionStart"].([]any)
+	if len(groups) != 1 {
+		t.Fatalf("switching bin left duplicates: %v", groups)
+	}
+}
+
 func TestHookCommandQuoting(t *testing.T) {
 	c := HookCommand("/Users/me/My Tools/claude-bus", "Stop")
 	if c != "'/Users/me/My Tools/claude-bus' hook Stop" || !isOurs(c) {

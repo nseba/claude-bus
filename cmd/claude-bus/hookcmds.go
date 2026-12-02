@@ -60,8 +60,29 @@ func mcpConfigCmd() *cobra.Command {
 	}
 }
 
-// installBin is the binary path written into Claude config: absolute for user
-// scope, bare "claude-bus" (resolved via PATH) for shared project files.
+// hookBin is the binary written into hook commands: bare "claude-bus" for
+// shared project files, "$HOME/.local/bin/claude-bus" when the binary lives
+// there (portable between host and devcontainers), else the absolute path.
+func hookBin(project bool) string {
+	if project {
+		return "claude-bus"
+	}
+	abs := installBin(false)
+	home, _ := os.UserHomeDir()
+	if home != "" {
+		local := filepath.Join(home, ".local", "bin", "claude-bus")
+		if abs == local {
+			return hooks.PortableBin
+		}
+		if p, err := filepath.EvalSymlinks(local); err == nil && p == abs {
+			return hooks.PortableBin
+		}
+	}
+	return abs
+}
+
+// installBin is the binary path written into the MCP headersHelper: absolute
+// for user scope, bare "claude-bus" (resolved via PATH) for shared project files.
 func installBin(project bool) string {
 	if project {
 		return "claude-bus"
@@ -97,7 +118,7 @@ timestamped backup is written first.`,
 				return errors.New("choose --user or --project")
 			}
 			if bin == "" {
-				bin = installBin(project)
+				bin = hookBin(project)
 			}
 			home, _ := os.UserHomeDir()
 			root := ""
@@ -150,7 +171,7 @@ timestamped backup is written first.`,
 			if project {
 				return installProjectMCP(filepath.Join(root, ".mcp.json"), uninstall, dryRun)
 			}
-			return installUserMCP(bin, uninstall, dryRun)
+			return installUserMCP(installBin(false), uninstall, dryRun)
 		},
 	}
 	c.Flags().BoolVar(&user, "user", false, "install for the current user (default)")
@@ -158,7 +179,7 @@ timestamped backup is written first.`,
 	c.Flags().BoolVar(&noMCP, "no-mcp", false, "don't register the MCP server")
 	c.Flags().BoolVar(&uninstall, "uninstall", false, "remove claude-bus hooks and MCP server")
 	c.Flags().BoolVar(&dryRun, "dry-run", false, "print what would be written")
-	c.Flags().StringVar(&bin, "bin", "", "claude-bus path to put in hook commands")
+	c.Flags().StringVar(&bin, "bin", "", "claude-bus path to put in hook commands (default: \"$HOME/.local/bin/claude-bus\" if installed there)")
 	c.Flags().StringVar(&settingsPath, "settings", "", "settings file to edit (overrides --user/--project location)")
 	return c
 }
