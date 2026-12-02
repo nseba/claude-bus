@@ -399,6 +399,46 @@ FROM messages WHERE channel=? AND seq>? ORDER BY seq LIMIT ?`, channel, after, l
 	return out, rows.Err()
 }
 
+// RecentMessages returns the last limit messages across channels, oldest first.
+func (s *Store) RecentMessages(ctx context.Context, channels []string, limit int) ([]Message, error) {
+	if len(channels) == 0 {
+		return nil, nil
+	}
+	q := `SELECT seq,channel,session_id,kind,body,meta,reply_to,created_at FROM messages WHERE channel IN (?` +
+		strings.Repeat(",?", len(channels)-1) + `) ORDER BY seq DESC LIMIT ?`
+	args := make([]any, 0, len(channels)+1)
+	for _, c := range channels {
+		args = append(args, c)
+	}
+	args = append(args, limit)
+	rows, err := s.db.QueryContext(ctx, q, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []Message
+	for rows.Next() {
+		var m Message
+		var meta string
+		var reply sql.NullInt64
+		var created int64
+		if err := rows.Scan(&m.Seq, &m.Channel, &m.SessionID, &m.Kind, &m.Body, &meta, &reply, &created); err != nil {
+			return nil, err
+		}
+		m.Meta = json.RawMessage(meta)
+		if reply.Valid {
+			v := reply.Int64
+			m.ReplyTo = &v
+		}
+		m.CreatedAt = fromMS(created)
+		out = append(out, m)
+	}
+	for i, j := 0, len(out)-1; i < j; i, j = i+1, j-1 {
+		out[i], out[j] = out[j], out[i]
+	}
+	return out, rows.Err()
+}
+
 // LastSeq returns the highest seq in channel (0 if none).
 func (s *Store) LastSeq(ctx context.Context, channel string) (int64, error) {
 	var v sql.NullInt64

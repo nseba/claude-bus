@@ -649,6 +649,33 @@ func isNameChar(b byte) bool {
 		(b >= '0' && b <= '9') || (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z')
 }
 
+// History returns the last limit messages on channels (default: the session's
+// channels, else global), oldest first, without touching any cursor.
+func (s *Service) History(ctx context.Context, session string, channels []string, limit int) ([]store.Message, error) {
+	if limit <= 0 || limit > 1000 {
+		limit = 20
+	}
+	chs, err := s.channelsFor(ctx, ReadRequest{Session: session, Channels: channels})
+	if err != nil {
+		return nil, err
+	}
+	out, err := s.st.RecentMessages(ctx, chs, limit)
+	if err != nil {
+		return nil, err
+	}
+	for i := range out {
+		if out[i].SessionID == SystemSession {
+			out[i].From = SystemSession
+		} else {
+			out[i].From = s.who(ctx, out[i].SessionID)
+		}
+	}
+	if out == nil {
+		out = []store.Message{}
+	}
+	return out, nil
+}
+
 // Wait blocks until there are unread messages for r or timeout passes, then
 // behaves like Read. It returns an empty slice on timeout.
 func (s *Service) Wait(ctx context.Context, r ReadRequest, timeout time.Duration) ([]store.Message, error) {

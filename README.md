@@ -341,6 +341,8 @@ automatically.
 | `claude-bus who [channel]` | List live sessions. |
 | `claude-bus post <channel> <text...> [--kind] [--reply-to N] [--to ids]` | Post a message. |
 | `claude-bus read [channel...] [--peek] [--all]` | Show unread messages. |
+| `claude-bus wait [channel...] [--timeout d] [--peek]` | Block until unread messages arrive, then print them. Exits 3 on timeout. |
+| `claude-bus log [channel...] [-n 20]` | Show recent history without moving read cursors. |
 | `claude-bus tail <channel...>` | Follow channels (uses its own cursor). |
 | `claude-bus lease acquire <res> [--ttl] [--wait] [--note]` | Acquire a lease and print its id. Doesn't renew it. |
 | `claude-bus lease renew <id> [--ttl]` | Renew a lease. |
@@ -364,6 +366,7 @@ Environment variables:
 | `CLAUDE_BUS_TOKEN_FILE` | Token file, used when `CLAUDE_BUS_TOKEN` is unset. Defaults to `<data dir>/token`, or `/opt/claude-bus/token` in a container. |
 | `CLAUDE_BUS_SESSION` | Session id for CLI calls. |
 | `CLAUDE_BUS_HOST` | Host label shown in `who`. Defaults to `host`, or the container's host name inside a container. |
+| `CLAUDE_BUS_LABEL` | Label the SessionStart hook registers, for example `dc` or `reviewer`. Others address the session as `@<label>`. Defaults to `<project>#<id prefix>[@host]`. |
 | `CLAUDE_BUS_DATA_DIR` | Daemon data directory. |
 | `CLAUDE_BUS_LOG_DIR` | Hook log and state directory. Defaults to `~/Library/Logs/claude-bus` on macOS. |
 | `CLAUDE_BUS_ON_UNAVAILABLE` | Default for `run --on-unavailable`. |

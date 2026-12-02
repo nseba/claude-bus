@@ -31,7 +31,8 @@ session id, the live peers, unread messages, lease holders and owner notes.
 - **Address a session directly.** Mention its label as `@<label>`, or post with
   `--kind request` when you need someone to act.
 - **Don't sleep or poll while blocked on another session.** Call `bus_wait`
-  (MCP), or run `claude-bus read` after a `claude-bus tail` elsewhere.
+  (MCP) or run `claude-bus wait --timeout 30m` (CLI). Both return as soon as a
+  message arrives.
 - **MCP tools:** pass `session=<your id>`. The id is in the SessionStart context
   and in `$CLAUDE_CODE_SESSION_ID`.
 ```

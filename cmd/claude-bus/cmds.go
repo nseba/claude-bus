@@ -13,6 +13,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/nseba/claude-bus/internal/bus"
+	"github.com/nseba/claude-bus/internal/client"
 	"github.com/nseba/claude-bus/internal/daemon"
 )
 
@@ -122,6 +123,87 @@ func readCmd() *cobra.Command {
 	c.Flags().BoolVar(&peek, "peek", false, "don't advance the read cursor")
 	c.Flags().BoolVar(&all, "all", false, "include own messages")
 	c.Flags().IntVar(&limit, "limit", 100, "max messages per channel")
+	return c
+}
+
+func waitCmd() *cobra.Command {
+	var timeout time.Duration
+	var peek bool
+	c := &cobra.Command{
+		Use:   "wait [channel...]",
+		Short: "Block until unread messages arrive, print them (exit 3 on timeout)",
+		Long: `Long-polls the bus until there are unread messages on the given channels
+(default: the session's channels), prints them, marks them read and exits 0.
+With --timeout it exits 3 when nothing arrived. Lease churn events are skipped.`,
+		RunE: func(cmd *cobra.Command, args []string) error {
+			cl := newClient()
+			req := bus.ReadRequest{Session: sessionID(), Channels: args, Peek: peek, SkipLeaseEvents: true}
+			var deadline time.Time
+			if timeout > 0 {
+				deadline = time.Now().Add(timeout)
+			}
+			backoff := time.Second
+			for {
+				chunk := 60 * time.Second
+				if !deadline.IsZero() {
+					left := time.Until(deadline)
+					if left <= 0 {
+						return exitError{code: 3}
+					}
+					if left < chunk {
+						chunk = left
+					}
+				}
+				ms, err := cl.Wait(ctx(), req, chunk)
+				if err != nil {
+					if !client.IsUnavailable(err) {
+						return err
+					}
+					time.Sleep(backoff)
+					if backoff < 15*time.Second {
+						backoff *= 2
+					}
+					continue
+				}
+				backoff = time.Second
+				if len(ms) == 0 {
+					continue
+				}
+				if flagJSON {
+					return printJSON(ms)
+				}
+				for _, m := range ms {
+					fmt.Println(formatMessage(m))
+				}
+				return nil
+			}
+		},
+	}
+	c.Flags().DurationVar(&timeout, "timeout", 0, "give up after this long (exit 3); 0 = wait forever")
+	c.Flags().BoolVar(&peek, "peek", false, "don't mark the messages read")
+	return c
+}
+
+func logCmd() *cobra.Command {
+	var n int
+	c := &cobra.Command{
+		Use:   "log [channel...]",
+		Short: "Show the last messages (doesn't affect read cursors)",
+		RunE: func(cmd *cobra.Command, args []string) error {
+			ms, err := newClient().History(ctx(), sessionID(), args, n)
+			if err != nil {
+				return err
+			}
+			if flagJSON {
+				return printJSON(ms)
+			}
+			for _, m := range ms {
+				fmt.Println(formatMessage(m))
+			}
+			return nil
+		},
+	}
+	c.Flags().IntVarP(&n, "lines", "n", 20, "number of messages")
 	return c
 }
 

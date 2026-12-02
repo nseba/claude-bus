@@ -28,6 +28,7 @@ Durations are given in seconds (`ttl_seconds`, `wait_seconds`,
 | Method and path | Body | Result |
 |---|---|---|
 | `POST /v1/messages` | `{channel, session, body, kind?, meta?, reply_to?}` | Message, including its `seq` |
+| `GET /v1/messages?channel=&channel=&limit=&session=` | | `{messages}`: the last `limit` messages (default 20), oldest first. Cursors are not touched. |
 | `POST /v1/read` | `{session, channels?, peek?, limit?, include_own?, attention?, skip_lease_events?}` | `{messages}`. Advances the session's cursors unless `peek` is set. |
 | `POST /v1/wait` | the `read` body plus `timeout_seconds` (default 30, max 600) | `{messages, timed_out}` |
 

@@ -164,6 +164,19 @@ func (c *Client) Post(ctx context.Context, r bus.PostRequest) (store.Message, er
 	return m, err
 }
 
+// History returns recent messages without touching cursors.
+func (c *Client) History(ctx context.Context, session string, channels []string, limit int) ([]store.Message, error) {
+	q := url.Values{"session": {session}, "limit": {strconv.Itoa(limit)}}
+	for _, ch := range channels {
+		q.Add("channel", ch)
+	}
+	var out struct {
+		Messages []store.Message `json:"messages"`
+	}
+	err := c.Do(ctx, http.MethodGet, "/v1/messages?"+q.Encode(), nil, &out)
+	return out.Messages, err
+}
+
 // Read reads unread messages.
 func (c *Client) Read(ctx context.Context, r bus.ReadRequest) ([]store.Message, error) {
 	var out struct {

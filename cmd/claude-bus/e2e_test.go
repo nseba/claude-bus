@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -277,5 +278,51 @@ func TestCLIPostReadNote(t *testing.T) {
 	out, err = e.cmd("note", "set", "--session", "B", "--if-version", "0", "proj:x/owner/api", "mine").CombinedOutput()
 	if err == nil || !strings.Contains(string(out), "already exists") {
 		t.Fatalf("expected conflict: %v %s", err, out)
+	}
+}
+
+func TestCLIWaitLogAndLabel(t *testing.T) {
+	e := startBus(t)
+	ctx := context.Background()
+	if _, err := e.cl.Register(ctx, bus.RegisterRequest{ID: "A", Channels: []string{"proj:x"}}); err != nil {
+		t.Fatal(err)
+	}
+	// Session registered by the hook with CLAUDE_BUS_LABEL gets that label.
+	b, _ := json.Marshal(map[string]any{"session_id": "B-session", "cwd": t.TempDir(), "hook_event_name": "SessionStart", "source": "startup"})
+	hc := e.cmd("hook", "SessionStart")
+	hc.Stdin = strings.NewReader(string(b))
+	hc.Env = append(hc.Env, "CLAUDE_BUS_LABEL=dc", "CLAUDE_BUS_LOG_DIR="+t.TempDir())
+	if out, err := hc.Output(); err != nil || !strings.Contains(string(out), "you are dc") {
+		t.Fatalf("label: %v %s", err, out)
+	}
+	_ = e.svc.Join(ctx, "B-session", "proj:x")
+	_, _ = e.cl.Read(ctx, bus.ReadRequest{Session: "B-session", Channels: []string{"proj:x"}}) // drain backlog
+
+	// wait times out with exit 3
+	c := e.cmd("wait", "--session", "B-session", "--timeout", "300ms", "proj:x")
+	if err := c.Run(); err == nil {
+		t.Fatal("expected exit 3")
+	} else if ee, ok := err.(*exec.ExitError); !ok || ee.ExitCode() != 3 {
+		t.Fatalf("wait timeout: %v", err)
+	}
+	// wait returns when a message arrives
+	go func() {
+		time.Sleep(300 * time.Millisecond)
+		_, _ = e.cl.Post(ctx, bus.PostRequest{Channel: "proj:x", Session: "A", Body: "@dc please rebase"})
+	}()
+	out, err := e.cmd("wait", "--session", "B-session", "--timeout", "5s", "proj:x").Output()
+	if err != nil || !strings.Contains(string(out), "@dc please rebase") {
+		t.Fatalf("wait: %v %s", err, out)
+	}
+	// the mention counts as attention for the "dc" label
+	_, _ = e.cl.Post(ctx, bus.PostRequest{Channel: "proj:x", Session: "A", Body: "@dc second"})
+	att, _ := e.cl.Read(ctx, bus.ReadRequest{Session: "B-session", Attention: true})
+	if len(att) != 1 {
+		t.Fatalf("attention: %+v", att)
+	}
+	// log shows history regardless of cursors
+	out, err = e.cmd("log", "--session", "B-session", "-n", "5", "proj:x").Output()
+	if err != nil || !strings.Contains(string(out), "please rebase") || !strings.Contains(string(out), "second") {
+		t.Fatalf("log: %v %s", err, out)
 	}
 }

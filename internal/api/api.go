@@ -56,6 +56,7 @@ func (s *Server) Register(mux *http.ServeMux) {
 	mux.HandleFunc("POST /v1/sessions/{id}/join", s.join)
 	mux.HandleFunc("GET /v1/who", s.who)
 	mux.HandleFunc("POST /v1/messages", s.post)
+	mux.HandleFunc("GET /v1/messages", s.history)
 	mux.HandleFunc("POST /v1/read", s.read)
 	mux.HandleFunc("POST /v1/wait", s.wait)
 	mux.HandleFunc("POST /v1/leases/acquire", s.acquire)
@@ -194,6 +195,17 @@ func (s *Server) post(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, m)
+}
+
+func (s *Server) history(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+	limit, _ := strconv.Atoi(q.Get("limit"))
+	msgs, err := s.svc.History(r.Context(), q.Get("session"), q["channel"], limit)
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"messages": msgs})
 }
 
 func (s *Server) read(w http.ResponseWriter, r *http.Request) {
