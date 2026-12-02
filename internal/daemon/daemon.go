@@ -17,21 +17,16 @@ import (
 	"github.com/nseba/claude-bus/internal/api"
 	"github.com/nseba/claude-bus/internal/bus"
 	"github.com/nseba/claude-bus/internal/config"
+	"github.com/nseba/claude-bus/internal/mcp"
 	"github.com/nseba/claude-bus/internal/store"
 )
-
-// MCPHandler is set by the mcp package (avoids an import cycle in tests).
-var MCPHandler func(svc *bus.Service) http.Handler
 
 // Handler builds the authenticated HTTP handler for svc.
 func Handler(svc *bus.Service, token string) http.Handler {
 	mux := http.NewServeMux()
 	api.New(svc).Register(mux)
-	if MCPHandler != nil {
-		h := MCPHandler(svc)
-		mux.Handle("/mcp", h)
-		mux.Handle("/mcp/", h)
-	}
+	h := mcp.Handler(svc)
+	mux.Handle("/mcp", h)
 	return api.Auth(token, mux, "/v1/health")
 }
 

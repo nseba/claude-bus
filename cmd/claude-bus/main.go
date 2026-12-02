@@ -15,6 +15,7 @@ import (
 	"github.com/nseba/claude-bus/internal/api"
 	"github.com/nseba/claude-bus/internal/client"
 	"github.com/nseba/claude-bus/internal/config"
+	"github.com/nseba/claude-bus/internal/mcp"
 	"github.com/nseba/claude-bus/internal/store"
 )
 
@@ -32,6 +33,7 @@ func (e exitError) Error() string { return fmt.Sprintf("exit %d", e.code) }
 
 func main() {
 	api.Version = version
+	mcp.Version = version
 	root := &cobra.Command{
 		Use:           "claude-bus",
 		Short:         "Local coordination bus for Claude Code sessions",
