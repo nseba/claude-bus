@@ -120,7 +120,6 @@ timestamped backup is written first.`,
 			if bin == "" {
 				bin = hookBin(project)
 			}
-			home, _ := os.UserHomeDir()
 			root := ""
 			if project {
 				cwd, _ := os.Getwd()
@@ -133,7 +132,7 @@ timestamped backup is written first.`,
 				if project {
 					settingsPath = filepath.Join(root, ".claude", "settings.json")
 				} else {
-					settingsPath = filepath.Join(home, ".claude", "settings.json")
+					settingsPath = filepath.Join(config.ClaudeConfigDir(), "settings.json")
 				}
 			}
 			s, err := hooks.ReadJSONFile(settingsPath)

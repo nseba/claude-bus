@@ -113,7 +113,8 @@ claude-bus install-hooks            # same as --user
 
 The command does two things:
 
-- **It merges five hooks into `~/.claude/settings.json`:** `SessionStart`,
+- **It merges five hooks into `~/.claude/settings.json`** (or
+  `$CLAUDE_CONFIG_DIR/settings.json` when that variable is set): `SessionStart`,
   `UserPromptSubmit`, `PostToolUse`, `Stop` and `SessionEnd`. Existing hooks
   and settings are kept, a timestamped backup is written first, and running the
   command again is idempotent.
@@ -372,7 +373,7 @@ Environment variables:
 | `CLAUDE_BUS_ON_UNAVAILABLE` | Default for `run --on-unavailable`. |
 | `CLAUDE_BUS_CLIENT_CONFIG` | Client config file. Defaults to `~/.config/claude-bus/client.toml`. |
 
-The optional client config file can set `url`, `token_file` and `host`. It is
+The optional client config file can set `url`, `token_file`, `host` and `label`. It is
 useful where you can't set environment variables, such as an already running
 container. Environment variables take precedence over it.
 

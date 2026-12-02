@@ -149,7 +149,7 @@ func (r *Runner) register(ctx context.Context, cl *client.Client, in Input) (sto
 		repo = config.Repo{Project: filepath.Base(in.Cwd)}
 	}
 	sess, err := cl.Register(ctx, bus.RegisterRequest{
-		ID: in.SessionID, Label: os.Getenv("CLAUDE_BUS_LABEL"), Project: repo.Project, Groups: repo.Groups, Host: r.Host,
+		ID: in.SessionID, Label: config.SessionLabel(), Project: repo.Project, Groups: repo.Groups, Host: r.Host,
 		Cwd: in.Cwd, GitBranch: config.GitBranch(in.Cwd), Channels: repo.Channels(),
 	})
 	return sess, repo, err

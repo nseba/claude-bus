@@ -181,6 +181,24 @@ type Client struct {
 	URL       string `toml:"url"`
 	TokenFile string `toml:"token_file"`
 	Host      string `toml:"host"`
+	Label     string `toml:"label"`
+}
+
+// SessionLabel returns $CLAUDE_BUS_LABEL, else client.toml label ("" = default label).
+func SessionLabel() string {
+	if l := os.Getenv("CLAUDE_BUS_LABEL"); l != "" {
+		return l
+	}
+	return LoadClient().Label
+}
+
+// ClaudeConfigDir is $CLAUDE_CONFIG_DIR, else ~/.claude.
+func ClaudeConfigDir() string {
+	if d := os.Getenv("CLAUDE_CONFIG_DIR"); d != "" {
+		return d
+	}
+	home, _ := os.UserHomeDir()
+	return filepath.Join(home, ".claude")
 }
 
 // ClientConfigPath is $CLAUDE_BUS_CLIENT_CONFIG, else <config dir>/claude-bus/client.toml

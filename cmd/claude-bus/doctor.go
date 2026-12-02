@@ -98,9 +98,8 @@ func doctorCmd() *cobra.Command {
 			}
 
 			fmt.Println("claude code")
-			home, _ := os.UserHomeDir()
 			found := false
-			for _, p := range []string{filepath.Join(home, ".claude", "settings.json"), filepath.Join(config.GitRoot(cwd), ".claude", "settings.json")} {
+			for _, p := range []string{filepath.Join(config.ClaudeConfigDir(), "settings.json"), filepath.Join(config.GitRoot(cwd), ".claude", "settings.json")} {
 				if s, err := hooks.ReadJSONFile(p); err == nil && hasOurHooks(s) {
 					ok("hooks installed in %s", p)
 					found = true
