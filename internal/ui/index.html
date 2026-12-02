@@ -155,6 +155,11 @@ main { display: grid; grid-template-columns: minmax(0, 1fr) 340px; gap: 16px; pa
 .login { max-width: 420px; margin: 12vh auto; padding: 24px; }
 .login h2 { margin-top: 0; }
 .login input { width: 100%; margin: 10px 0; }
+.modal { position: fixed; inset: 0; background: rgba(0,0,0,.35); z-index: 15; display: flex; align-items: flex-start; justify-content: center; padding-top: 12vh; }
+.modal[hidden] { display: none; }
+.modal-box { width: min(560px, 94vw); }
+.copyrow { display: flex; gap: 6px; margin: 4px 0; }
+.copyrow input { flex: 1; min-width: 0; }
 .toast { position: fixed; bottom: 18px; left: 50%; transform: translateX(-50%); background: var(--text); color: var(--bg); padding: 8px 14px;
   border-radius: 8px; opacity: 0; transition: opacity .2s; pointer-events: none; z-index: 20; }
 .toast.show { opacity: .92; }
@@ -183,6 +188,7 @@ main { display: grid; grid-template-columns: minmax(0, 1fr) 340px; gap: 16px; pa
   <label class="muted small">show ended
     <select id="history"><option value="0s">no</option><option value="15m">15m</option><option value="1h" selected>1h</option><option value="24h">24h</option></select></label>
   <span class="conn"><span id="connDot" class="dot"></span><span id="connText">connecting</span></span>
+  <button id="connectBtn" title="connect another browser">🔑 connect</button>
   <button id="themeBtn" class="link" title="toggle theme">◐</button>
   <button id="logoutBtn" class="link" title="forget token">⏏</button>
 </header>
@@ -223,6 +229,19 @@ main { display: grid; grid-template-columns: minmax(0, 1fr) 340px; gap: 16px; pa
   <div class="dh"><span id="dDot" class="dot"></span><h3 id="dTitle"></h3><span class="spacer" style="flex:1"></span><button id="dClose" class="link">✕</button></div>
   <div id="dBody" class="db"></div>
 </aside>
+<div id="connectModal" class="modal" hidden>
+  <div class="panel modal-box">
+    <h2>Connect another browser <span class="spacer"></span><button id="connectClose" class="link">✕</button></h2>
+    <div class="body">
+      <p class="muted small">Open this link in another browser, or paste the token into its login screen. Anyone with the token can read and post to the bus.</p>
+      <label class="small muted">Link</label>
+      <div class="copyrow"><input id="connectLink" readonly class="mono"><button data-copy="connectLink">copy</button></div>
+      <p class="small muted" style="margin:4px 0 10px">From another machine, replace the host with this Mac's address (the daemon listens on every interface, port 7777).</p>
+      <label class="small muted">Token</label>
+      <div class="copyrow"><input id="connectToken" type="password" readonly class="mono"><button id="tokenShow">show</button><button data-copy="connectToken">copy</button></div>
+    </div>
+  </div>
+</div>
 <div id="toast" class="toast"></div>
 
 <script>
@@ -582,6 +601,20 @@ async function post(e) {
   } catch (err) { toast("post failed: " + err.message); }
 }
 
+// ---------- connect another browser ----------
+function openConnect() {
+  $("#connectLink").value = `${location.origin}${location.pathname}#token=${encodeURIComponent(state.token)}`;
+  $("#connectToken").value = state.token;
+  $("#connectToken").type = "password"; $("#tokenShow").textContent = "show";
+  $("#connectModal").hidden = false;
+}
+async function copyField(id) {
+  const v = $("#" + id).value;
+  try { await navigator.clipboard.writeText(v); }
+  catch { const i = $("#" + id), t = i.type; i.type = "text"; i.select(); document.execCommand("copy"); i.type = t; }
+  toast("copied");
+}
+
 // ---------- auth / boot ----------
 function logout(reason) {
   localStorage.removeItem(TOKEN_KEY); state.token = "";
@@ -604,9 +637,14 @@ function boot() {
   applyTheme(localStorage.getItem(THEME_KEY));
   $("#themeBtn").onclick = () => { const t = document.documentElement.dataset.theme === "dark" ? "light" : "dark"; localStorage.setItem(THEME_KEY, t); applyTheme(t); };
   $("#logoutBtn").onclick = () => logout("");
+  $("#connectBtn").onclick = openConnect;
+  $("#connectClose").onclick = () => { $("#connectModal").hidden = true; };
+  $("#connectModal").onclick = e => { if (e.target.id === "connectModal") $("#connectModal").hidden = true; };
+  $("#tokenShow").onclick = () => { const i = $("#connectToken"), show = i.type === "password"; i.type = show ? "text" : "password"; $("#tokenShow").textContent = show ? "hide" : "show"; };
+  document.querySelectorAll("[data-copy]").forEach(b => b.onclick = () => copyField(b.dataset.copy));
   $("#loginForm").onsubmit = e => { e.preventDefault(); const t = $("#tokenIn").value.trim(); if (t) connect(t); };
   $("#dClose").onclick = closeDrawer;
-  document.addEventListener("keydown", e => { if (e.key === "Escape") closeDrawer(); });
+  document.addEventListener("keydown", e => { if (e.key === "Escape") { closeDrawer(); $("#connectModal").hidden = true; } });
   $("#fChan").onchange = e => setChan(e.target.value);
   $("#fKind").onchange = e => { state.fKind = e.target.value; renderFeed(); };
   $("#fPresence").onchange = e => { state.fPresence = e.target.checked; renderFeed(); };

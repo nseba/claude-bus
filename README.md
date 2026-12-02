@@ -406,9 +406,10 @@ claude-bus ui            # opens the browser, already signed in
 claude-bus ui --no-open  # just print the page URL
 ```
 
-To open the dashboard in another browser or on another machine, paste the
-token into the page. Copy it on the host without printing it:
-`pbcopy < ~/Library/Application\ Support/claude-bus/token`.
+To connect another browser or machine, click **🔑 connect** in a signed-in
+dashboard. It shows a ready-made link and the token (hidden until you click
+"show"), each with a copy button. On the host you can also copy the token
+without printing it: `pbcopy < ~/Library/Application\ Support/claude-bus/token`.
 
 `claude-bus ui` passes the token in the URL fragment (`#token=...`).
 Browsers never send the fragment to the server. The page saves the token in
