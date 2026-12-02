@@ -439,6 +439,94 @@ func (s *Store) RecentMessages(ctx context.Context, channels []string, limit int
 	return out, rows.Err()
 }
 
+// ChannelStat summarizes one channel.
+type ChannelStat struct {
+	Name     string    `json:"name"`
+	Messages int64     `json:"messages"`
+	LastSeq  int64     `json:"last_seq"`
+	LastAt   time.Time `json:"last_at,omitzero"`
+}
+
+// ChannelStats lists every known channel with message counts.
+func (s *Store) ChannelStats(ctx context.Context) ([]ChannelStat, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT c.name, COUNT(m.seq), COALESCE(MAX(m.seq),0), COALESCE(MAX(m.created_at),0)
+FROM channels c LEFT JOIN messages m ON m.channel=c.name GROUP BY c.name ORDER BY c.name`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []ChannelStat{}
+	for rows.Next() {
+		var c ChannelStat
+		var last int64
+		if err := rows.Scan(&c.Name, &c.Messages, &c.LastSeq, &last); err != nil {
+			return nil, err
+		}
+		if last > 0 {
+			c.LastAt = fromMS(last)
+		}
+		out = append(out, c)
+	}
+	return out, rows.Err()
+}
+
+// MessagesSince returns messages on any channel with seq > after, oldest first.
+func (s *Store) MessagesSince(ctx context.Context, after int64, limit int) ([]Message, error) {
+	q := `SELECT seq,channel,session_id,kind,body,meta,reply_to,created_at FROM messages WHERE seq > ? ORDER BY seq LIMIT ?`
+	args := []any{after, limit}
+	if after < 0 { // newest `limit` messages
+		q = `SELECT * FROM (SELECT seq,channel,session_id,kind,body,meta,reply_to,created_at FROM messages ORDER BY seq DESC LIMIT ?) ORDER BY seq`
+		args = []any{limit}
+	}
+	rows, err := s.db.QueryContext(ctx, q, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []Message{}
+	for rows.Next() {
+		var m Message
+		var meta string
+		var reply sql.NullInt64
+		var created int64
+		if err := rows.Scan(&m.Seq, &m.Channel, &m.SessionID, &m.Kind, &m.Body, &meta, &reply, &created); err != nil {
+			return nil, err
+		}
+		m.Meta = json.RawMessage(meta)
+		if reply.Valid {
+			v := reply.Int64
+			m.ReplyTo = &v
+		}
+		m.CreatedAt = fromMS(created)
+		out = append(out, m)
+	}
+	return out, rows.Err()
+}
+
+// RecentSessions returns sessions seen or ended after since (live or not), newest first.
+func (s *Store) RecentSessions(ctx context.Context, since time.Time) ([]Session, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT `+sessionCols+` FROM sessions WHERE last_seen_at >= ? OR ended_at >= ? ORDER BY last_seen_at DESC LIMIT 500`, ms(since), ms(since))
+	if err != nil {
+		return nil, err
+	}
+	var out []Session
+	for rows.Next() {
+		x, err := scanSession(rows)
+		if err != nil {
+			rows.Close()
+			return nil, err
+		}
+		out = append(out, x)
+	}
+	rows.Close()
+	for i := range out {
+		if out[i].Channels, err = s.SessionChannels(ctx, out[i].ID); err != nil {
+			return nil, err
+		}
+	}
+	return out, rows.Err()
+}
+
 // LastSeq returns the highest seq in channel (0 if none).
 func (s *Store) LastSeq(ctx context.Context, channel string) (int64, error) {
 	var v sql.NullInt64

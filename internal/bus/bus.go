@@ -442,6 +442,8 @@ type ReadRequest struct {
 	Attention bool `json:"attention,omitempty"`
 	// SkipLeaseEvents drops lease.* events from the result (cursor still advances).
 	SkipLeaseEvents bool `json:"skip_lease_events,omitempty"`
+	// SkipPresenceEvents drops session joined/left/expired events (cursor still advances).
+	SkipPresenceEvents bool `json:"skip_presence_events,omitempty"`
 }
 
 const attnSuffix = "#attn"
@@ -521,6 +523,9 @@ func (s *Service) readLocked(ctx context.Context, r ReadRequest) ([]store.Messag
 			if r.SkipLeaseEvents && m.Kind == "event" && isLeaseEvent(m) {
 				continue
 			}
+			if r.SkipPresenceEvents && m.Kind == "event" && isPresenceEvent(m) {
+				continue
+			}
 			attn := !own && NeedsAttention(m, me)
 			if r.Attention && !attn {
 				continue
@@ -588,6 +593,14 @@ func eventSession(m store.Message) string {
 	}
 	_ = json.Unmarshal(m.Meta, &meta)
 	return meta.Session
+}
+
+func isPresenceEvent(m store.Message) bool {
+	var meta struct {
+		Event string `json:"event"`
+	}
+	_ = json.Unmarshal(m.Meta, &meta)
+	return strings.HasPrefix(meta.Event, "session.")
 }
 
 func isLeaseEvent(m store.Message) bool {

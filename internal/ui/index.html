@@ -1,0 +1,632 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>claude-bus</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Ccircle cx='8' cy='8' r='6' fill='%23d97757'/%3E%3C/svg%3E">
+<style>
+:root {
+  --bg: #f6f5f2; --panel: #ffffff; --panel2: #faf9f7; --line: #e4e1da; --text: #1f1e1c; --muted: #75716a;
+  --accent: #c96442; --live: #2e9e5b; --idle: #d19a1f; --dead: #a8a39a; --err: #c0392b; --chip: #efede8;
+  --shadow: 0 1px 2px rgba(0,0,0,.05), 0 1px 8px rgba(0,0,0,.04);
+  --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+}
+:root[data-theme="dark"] {
+  --bg: #161514; --panel: #1f1e1c; --panel2: #252421; --line: #34322e; --text: #ece9e3; --muted: #9a958c;
+  --accent: #e0805e; --live: #4cc47e; --idle: #e5b13a; --dead: #6c6860; --err: #ef6b5b; --chip: #2c2a27;
+  --shadow: 0 1px 2px rgba(0,0,0,.4);
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; height: 100%; }
+body { background: var(--bg); color: var(--text); font: 13px/1.45 -apple-system, BlinkMacSystemFont, "Segoe UI", Inter, sans-serif; }
+button, input, select, textarea { font: inherit; color: inherit; }
+button { cursor: pointer; border: 1px solid var(--line); background: var(--panel); border-radius: 6px; padding: 4px 10px; }
+button:hover { border-color: var(--accent); }
+button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+button.link { border: 0; background: none; padding: 0 2px; color: var(--muted); }
+button.link:hover { color: var(--accent); }
+input, select, textarea { background: var(--panel2); border: 1px solid var(--line); border-radius: 6px; padding: 4px 8px; }
+input:focus, select:focus, textarea:focus { outline: 2px solid color-mix(in srgb, var(--accent) 40%, transparent); border-color: var(--accent); }
+.mono { font-family: var(--mono); font-size: 12px; }
+.muted { color: var(--muted); }
+.small { font-size: 11px; }
+
+header { position: sticky; top: 0; z-index: 5; display: flex; align-items: center; gap: 14px; padding: 10px 18px;
+  background: color-mix(in srgb, var(--bg) 88%, transparent); backdrop-filter: blur(8px); border-bottom: 1px solid var(--line); }
+header h1 { font-size: 15px; margin: 0; display: flex; align-items: center; gap: 8px; }
+header h1 .logo { width: 12px; height: 12px; border-radius: 50%; background: var(--accent); }
+.stats { display: flex; gap: 14px; color: var(--muted); }
+.stats b { color: var(--text); font-weight: 600; }
+.spacer { flex: 1; }
+.conn { display: flex; align-items: center; gap: 6px; color: var(--muted); }
+.dot { width: 8px; height: 8px; border-radius: 50%; background: var(--dead); display: inline-block; flex: none; }
+.dot.live { background: var(--live); box-shadow: 0 0 0 3px color-mix(in srgb, var(--live) 25%, transparent); }
+.dot.idle { background: var(--idle); }
+.dot.err { background: var(--err); }
+
+main { display: grid; grid-template-columns: minmax(0, 1fr) 340px; gap: 16px; padding: 16px 18px; align-items: start; }
+@media (max-width: 1050px) { main { grid-template-columns: 1fr; } }
+.col { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
+.panel { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; box-shadow: var(--shadow); min-width: 0; }
+.panel > h2 { display: flex; align-items: center; gap: 8px; margin: 0; padding: 10px 14px; font-size: 12px; text-transform: uppercase;
+  letter-spacing: .06em; color: var(--muted); border-bottom: 1px solid var(--line); }
+.panel > h2 .spacer { flex: 1; }
+.panel > .body { padding: 12px 14px; }
+.empty { color: var(--muted); padding: 6px 0; font-style: italic; }
+
+/* where map */
+.hosts { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 12px; }
+.host { border: 1px solid var(--line); border-radius: 9px; background: var(--panel2); overflow: hidden; }
+.host-h { display: flex; align-items: center; gap: 8px; padding: 8px 11px; border-bottom: 1px dashed var(--line); }
+.host-h .icon { font-size: 14px; }
+.host-h .name { font-weight: 600; }
+.host-h .count { margin-left: auto; color: var(--muted); font-size: 11px; }
+.sessions { display: flex; flex-direction: column; gap: 6px; padding: 8px; }
+.sess { position: relative; border: 1px solid var(--line); border-left: 4px solid var(--pc, var(--accent)); border-radius: 7px; padding: 7px 9px;
+  background: var(--panel); cursor: pointer; transition: transform .15s, box-shadow .2s; }
+.sess:hover { transform: translateY(-1px); box-shadow: var(--shadow); }
+.sess.sel { outline: 2px solid var(--accent); }
+.sess.ended { opacity: .55; }
+.sess.pulse { animation: pulse 1.4s ease-out; }
+@keyframes pulse { 0% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--pc) 70%, transparent); } 100% { box-shadow: 0 0 0 10px transparent; } }
+.sess .top { display: flex; align-items: center; gap: 7px; }
+.sess .label { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sess .seen { margin-left: auto; color: var(--muted); font-size: 11px; white-space: nowrap; }
+.sess .meta { display: flex; flex-wrap: wrap; gap: 4px 10px; margin-top: 3px; color: var(--muted); font-size: 11.5px; }
+.sess .status { margin-top: 4px; font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sess .badges { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 5px; }
+.chip { display: inline-flex; align-items: center; gap: 4px; padding: 1px 7px; border-radius: 999px; background: var(--chip); font-size: 11px;
+  white-space: nowrap; border: 1px solid transparent; }
+.chip.lease { background: color-mix(in srgb, var(--idle) 18%, var(--panel)); border-color: color-mix(in srgb, var(--idle) 45%, transparent); }
+.chip.queued { background: transparent; border: 1px dashed var(--idle); }
+.chip.owner { background: color-mix(in srgb, var(--accent) 14%, var(--panel)); border-color: color-mix(in srgb, var(--accent) 35%, transparent); }
+.chip.ch { cursor: pointer; }
+.chip.ch.on { background: var(--accent); color: #fff; }
+
+/* channels */
+.chan { display: grid; grid-template-columns: auto 1fr auto; align-items: center; gap: 4px 10px; padding: 6px 8px; border-radius: 7px; cursor: pointer; }
+.chan:hover { background: var(--panel2); }
+.chan.on { background: color-mix(in srgb, var(--accent) 14%, transparent); }
+.chan .n { font-family: var(--mono); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.chan .c { color: var(--muted); font-size: 11px; text-align: right; }
+.chan .bar { grid-column: 1 / -1; height: 3px; border-radius: 2px; background: var(--chip); overflow: hidden; }
+.chan .bar i { display: block; height: 100%; background: var(--accent); opacity: .65; }
+.members { display: flex; gap: 2px; }
+.members .m { width: 8px; height: 8px; border-radius: 50%; }
+
+/* resources */
+.res { margin-bottom: 14px; }
+.res:last-child { margin-bottom: 0; }
+.res-h { display: flex; align-items: baseline; gap: 8px; }
+.res-h .n { font-weight: 600; font-family: var(--mono); }
+.res-h .cap { margin-left: auto; color: var(--muted); font-size: 11px; }
+.slots { display: flex; gap: 4px; margin: 6px 0; }
+.slot { flex: 1; height: 8px; border-radius: 3px; background: var(--chip); }
+.slot.used { background: var(--idle); }
+.holder { display: flex; align-items: center; gap: 6px; font-size: 12px; padding: 2px 0; }
+.holder .who { font-weight: 600; }
+.holder .hnote { color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1; min-width: 0; }
+.holder .exp { color: var(--muted); font-size: 11px; white-space: nowrap; }
+
+/* notes */
+.note-group { margin-bottom: 10px; }
+.note-group > .g { font-size: 11px; text-transform: uppercase; letter-spacing: .05em; color: var(--muted); margin-bottom: 3px; }
+.note { padding: 5px 8px; border-radius: 6px; border: 1px solid var(--line); margin-bottom: 4px; background: var(--panel2); }
+.note .k { font-family: var(--mono); font-size: 12px; display: flex; gap: 6px; align-items: center; }
+.note .k .v { margin-left: auto; color: var(--muted); font-size: 10.5px; }
+.note .val { white-space: pre-wrap; word-break: break-word; font-size: 12px; margin-top: 2px; max-height: 6.5em; overflow: auto; }
+.note .by { color: var(--muted); font-size: 11px; margin-top: 2px; }
+
+/* feed */
+.filters { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; padding: 8px 14px; border-bottom: 1px solid var(--line); }
+.filters label { display: inline-flex; gap: 4px; align-items: center; color: var(--muted); }
+.feed { max-height: 560px; overflow: auto; padding: 4px 0; }
+.msg { display: grid; grid-template-columns: 62px 120px minmax(0, 1fr); gap: 10px; padding: 5px 14px; border-left: 3px solid transparent; }
+.msg:hover { background: var(--panel2); }
+.msg.new { animation: fadein 1.2s ease-out; }
+@keyframes fadein { from { background: color-mix(in srgb, var(--accent) 16%, transparent); } to { background: transparent; } }
+.msg .t { color: var(--muted); font-size: 11px; font-family: var(--mono); padding-top: 1px; }
+.msg .from { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.msg .from .chn { display: block; font-weight: 400; font-family: var(--mono); font-size: 10.5px; color: var(--muted); }
+.msg .b { white-space: pre-wrap; word-break: break-word; }
+.msg.event { color: var(--muted); }
+.msg.event .from { font-weight: 400; }
+.msg.request { border-left-color: var(--accent); }
+.msg.reply { border-left-color: var(--live); }
+.kind { font-size: 10px; text-transform: uppercase; letter-spacing: .05em; padding: 0 5px; border-radius: 4px; margin-right: 6px; border: 1px solid var(--line); color: var(--muted); }
+.msg.request .kind { color: var(--accent); border-color: var(--accent); }
+.msg.reply .kind { color: var(--live); border-color: var(--live); }
+.post { display: flex; gap: 6px; padding: 10px 14px; border-top: 1px solid var(--line); flex-wrap: wrap; }
+.post textarea { flex: 1; min-width: 200px; resize: vertical; min-height: 34px; height: 34px; }
+
+/* detail drawer */
+.drawer { position: fixed; top: 0; right: 0; bottom: 0; width: min(440px, 100vw); background: var(--panel); border-left: 1px solid var(--line);
+  box-shadow: -8px 0 24px rgba(0,0,0,.12); transform: translateX(105%); transition: transform .2s ease; z-index: 10; display: flex; flex-direction: column; }
+.drawer.open { transform: none; }
+.drawer .dh { display: flex; align-items: center; gap: 8px; padding: 12px 16px; border-bottom: 1px solid var(--line); }
+.drawer .dh h3 { margin: 0; font-size: 15px; }
+.drawer .db { padding: 14px 16px; overflow: auto; }
+.kv { display: grid; grid-template-columns: 90px 1fr; gap: 5px 10px; margin-bottom: 14px; }
+.kv .k { color: var(--muted); }
+.kv .v { word-break: break-all; }
+
+/* login */
+.login { max-width: 420px; margin: 12vh auto; padding: 24px; }
+.login h2 { margin-top: 0; }
+.login input { width: 100%; margin: 10px 0; }
+.toast { position: fixed; bottom: 18px; left: 50%; transform: translateX(-50%); background: var(--text); color: var(--bg); padding: 8px 14px;
+  border-radius: 8px; opacity: 0; transition: opacity .2s; pointer-events: none; z-index: 20; }
+.toast.show { opacity: .92; }
+</style>
+</head>
+<body>
+<div id="login" class="panel login" hidden>
+  <h2>Connect to claude-bus</h2>
+  <p class="muted">Paste the bus token (the contents of the daemon's <span class="mono">token</span> file), or open the page with
+    <span class="mono">claude-bus ui</span>, which passes it for you. It is stored in this browser only.</p>
+  <form id="loginForm"><input id="tokenIn" type="password" autocomplete="off" placeholder="token" autofocus>
+    <button class="primary" type="submit">Connect</button> <span id="loginErr" class="small" style="color:var(--err)"></span></form>
+</div>
+
+<div id="app" hidden>
+<header>
+  <h1><span class="logo"></span>claude-bus</h1>
+  <div class="stats">
+    <span><b id="stLive">0</b> live</span>
+    <span><b id="stHosts">0</b> hosts</span>
+    <span><b id="stChans">0</b> channels</span>
+    <span><b id="stLeases">0</b> leases</span>
+    <span>seq <b id="stSeq">0</b></span>
+  </div>
+  <div class="spacer"></div>
+  <label class="muted small">show ended
+    <select id="history"><option value="0s">no</option><option value="15m">15m</option><option value="1h" selected>1h</option><option value="24h">24h</option></select></label>
+  <span class="conn"><span id="connDot" class="dot"></span><span id="connText">connecting</span></span>
+  <button id="themeBtn" class="link" title="toggle theme">◐</button>
+  <button id="logoutBtn" class="link" title="forget token">⏏</button>
+</header>
+<main>
+  <div class="col">
+    <section class="panel">
+      <h2>Where <span class="spacer"></span><span class="small" style="text-transform:none;letter-spacing:0">grouped by host · click a session for details</span></h2>
+      <div class="body"><div id="hosts" class="hosts"></div></div>
+    </section>
+    <section class="panel">
+      <h2>Activity <span class="spacer"></span><span id="feedCount" class="small" style="text-transform:none;letter-spacing:0"></span></h2>
+      <div class="filters">
+        <label>channel <select id="fChan"><option value="">all</option></select></label>
+        <label>kind <select id="fKind"><option value="">all</option><option>msg</option><option>request</option><option>reply</option><option value="event">event</option><option value="!event">no events</option></select></label>
+        <label><input id="fPresence" type="checkbox"> presence noise</label>
+        <input id="fText" placeholder="filter text…" style="flex:1;min-width:120px">
+        <button id="fClear" class="link">clear</button>
+      </div>
+      <div id="feed" class="feed"></div>
+      <form id="postForm" class="post">
+        <select id="pChan"></select>
+        <select id="pKind"><option>msg</option><option>request</option></select>
+        <textarea id="pBody" placeholder="post to the bus (Enter sends, Shift+Enter newline)"></textarea>
+        <input id="pAs" placeholder="as" style="width:120px" title="posts appear from human:<name>">
+        <button class="primary" type="submit">Post</button>
+      </form>
+    </section>
+  </div>
+  <div class="col">
+    <section class="panel"><h2>Leases</h2><div id="resources" class="body"></div></section>
+    <section class="panel"><h2>Channels</h2><div id="channels" class="body" style="padding:6px"></div></section>
+    <section class="panel"><h2>Notes <span class="spacer"></span><input id="noteFilter" placeholder="filter" style="width:110px;text-transform:none;letter-spacing:0;font-size:11px;padding:2px 6px"></h2><div id="notes" class="body"></div></section>
+  </div>
+</main>
+</div>
+
+<aside id="drawer" class="drawer">
+  <div class="dh"><span id="dDot" class="dot"></span><h3 id="dTitle"></h3><span class="spacer" style="flex:1"></span><button id="dClose" class="link">✕</button></div>
+  <div id="dBody" class="db"></div>
+</aside>
+<div id="toast" class="toast"></div>
+
+<script>
+"use strict";
+const $ = (s, el = document) => el.querySelector(s);
+const TOKEN_KEY = "claude-bus.token", THEME_KEY = "claude-bus.theme", AS_KEY = "claude-bus.as";
+const MAX_FEED = 600;
+
+const state = {
+  token: "", ov: null, msgs: [], lastSeq: 0, sel: null,
+  fChan: "", fKind: "", fText: "", fPresence: false, history: "1h",
+  bySession: new Map(), connected: false,
+};
+
+// ---------- helpers ----------
+function h(tag, attrs, ...kids) {
+  const el = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs || {})) {
+    if (v == null || v === false) continue;
+    if (k === "class") el.className = v;
+    else if (k === "style") el.style.cssText = v;
+    else if (k.startsWith("on")) el.addEventListener(k.slice(2), v);
+    else el.setAttribute(k, v === true ? "" : v);
+  }
+  for (const k of kids.flat()) if (k != null && k !== false) el.append(k instanceof Node ? k : String(k));
+  return el;
+}
+function ago(t) {
+  if (!t) return "";
+  const s = Math.max(0, (Date.now() - new Date(t).getTime()) / 1000);
+  if (s < 5) return "now";
+  if (s < 60) return Math.floor(s) + "s ago";
+  if (s < 3600) return Math.floor(s / 60) + "m ago";
+  if (s < 86400) return Math.floor(s / 3600) + "h ago";
+  return Math.floor(s / 86400) + "d ago";
+}
+function until(t) {
+  const s = (new Date(t).getTime() - Date.now()) / 1000;
+  if (s <= 0) return "expiring";
+  return s < 60 ? Math.ceil(s) + "s left" : Math.ceil(s / 60) + "m left";
+}
+function hhmm(t) {
+  const d = new Date(t);
+  return d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit", hour12: false });
+}
+function hue(str) { let x = 0; for (const c of str || "") x = (x * 31 + c.charCodeAt(0)) >>> 0; return x % 360; }
+function pcolor(str) { return `hsl(${hue(str)} 55% 52%)`; }
+function toast(msg) { const t = $("#toast"); t.textContent = msg; t.classList.add("show"); clearTimeout(toast.t); toast.t = setTimeout(() => t.classList.remove("show"), 2600); }
+function isPresence(m) {
+  if (m.kind !== "event" || !m.meta) return false;
+  const ev = m.meta.event || "";
+  return ev.startsWith("session.");
+}
+function hostKind(host) { return host.startsWith("devc:") ? "📦" : "💻"; }
+function shortHost(host) { return host.replace(/^devc:/, ""); }
+
+// ---------- API ----------
+async function api(method, path, body) {
+  const r = await fetch(path, {
+    method, headers: Object.assign({ Authorization: "Bearer " + state.token }, body ? { "Content-Type": "application/json" } : {}),
+    body: body ? JSON.stringify(body) : undefined, cache: "no-store",
+  });
+  if (r.status === 401) { logout("token rejected"); throw new Error("unauthorized"); }
+  if (!r.ok) { let e = r.statusText; try { e = (await r.json()).error || e; } catch {} throw new Error(e); }
+  return r.status === 204 ? null : r.json();
+}
+function setConn(ok, text) {
+  state.connected = ok;
+  $("#connDot").className = "dot " + (ok ? "live" : "err");
+  $("#connText").textContent = text || (ok ? "live" : "offline");
+}
+
+// ---------- data flow ----------
+let ovTimer = null, ovPending = false;
+async function loadOverview() {
+  try {
+    const ov = await api("GET", "/v1/overview?history=" + encodeURIComponent(state.history));
+    state.ov = ov;
+    if (!state.msgs.length) { state.msgs = ov.recent || []; state.lastSeq = ov.last_seq || 0; }
+    setConn(true);
+    render();
+  } catch (e) { if (e.message !== "unauthorized") setConn(false, "offline: " + e.message); }
+}
+function scheduleOverview(delay = 400) {
+  if (ovPending) return;
+  ovPending = true;
+  setTimeout(() => { ovPending = false; loadOverview(); }, delay);
+}
+async function eventLoop() {
+  for (;;) {
+    if (!state.token) return;
+    try {
+      const r = await api("GET", `/v1/events?after=${state.lastSeq}&timeout=25`);
+      setConn(true);
+      const ms = r.messages || [];
+      if (ms.length) {
+        const fresh = new Set();
+        for (const m of ms) { m._new = true; fresh.add(m.session_id); }
+        state.msgs = state.msgs.concat(ms).slice(-MAX_FEED);
+        state.lastSeq = ms[ms.length - 1].seq;
+        renderFeed();
+        pulse(fresh);
+        scheduleOverview();
+      }
+    } catch (e) {
+      if (e.message === "unauthorized") return;
+      setConn(false, "reconnecting…");
+      await new Promise(r => setTimeout(r, 3000));
+    }
+  }
+}
+function pulse(ids) {
+  for (const id of ids) {
+    const el = document.querySelector(`.sess[data-id="${CSS.escape(id)}"]`);
+    if (el) { el.classList.remove("pulse"); void el.offsetWidth; el.classList.add("pulse"); }
+  }
+}
+
+// ---------- render ----------
+function render() {
+  const ov = state.ov;
+  if (!ov) return;
+  state.bySession = new Map(ov.sessions.map(s => [s.id, s]));
+  const live = ov.sessions.filter(s => s.live);
+  const hosts = new Set(live.map(s => s.host || "?"));
+  const leases = ov.resources.reduce((n, r) => n + r.holders.length, 0);
+  $("#stLive").textContent = live.length;
+  $("#stHosts").textContent = hosts.size;
+  $("#stChans").textContent = ov.channels.length;
+  $("#stLeases").textContent = leases;
+  $("#stSeq").textContent = state.lastSeq || ov.last_seq;
+  renderHosts(); renderResources(); renderChannels(); renderNotes(); renderChannelSelects(); renderFeed();
+  if (state.sel) renderDrawer();
+}
+
+function leasesBySession() {
+  const held = new Map(), queued = new Map();
+  for (const r of state.ov.resources) {
+    for (const x of r.holders) (held.get(x.session) || held.set(x.session, []).get(x.session)).push(r.name);
+    for (const x of r.queue) (queued.get(x.session) || queued.set(x.session, []).get(x.session)).push(r.name);
+  }
+  return { held, queued };
+}
+function ownersBySession() {
+  const m = new Map();
+  for (const n of state.ov.notes) {
+    const i = n.key.indexOf("/owner/");
+    if (i >= 0) (m.get(n.updated_by) || m.set(n.updated_by, []).get(n.updated_by)).push(n.key.slice(i + 7));
+  }
+  return m;
+}
+
+function renderHosts() {
+  const ov = state.ov, box = $("#hosts");
+  const { held, queued } = leasesBySession();
+  const owners = ownersBySession();
+  const groups = new Map();
+  for (const s of ov.sessions) {
+    const k = s.host || "unknown";
+    (groups.get(k) || groups.set(k, []).get(k)).push(s);
+  }
+  const order = [...groups.keys()].sort((a, b) => {
+    const la = groups.get(a).some(s => s.live), lb = groups.get(b).some(s => s.live);
+    if (la !== lb) return la ? -1 : 1;
+    if (a.startsWith("devc:") !== b.startsWith("devc:")) return a.startsWith("devc:") ? 1 : -1;
+    return a.localeCompare(b);
+  });
+  box.replaceChildren();
+  if (!order.length) { box.append(h("div", { class: "empty" }, "No sessions yet. Start Claude Code with the claude-bus hooks installed.")); return; }
+  const ttl = (ov.presence_ttl_seconds || 90) * 1000;
+  for (const host of order) {
+    const ss = groups.get(host).sort((a, b) => (b.live - a.live) || a.label.localeCompare(b.label));
+    const nLive = ss.filter(s => s.live).length;
+    const el = h("div", { class: "host" },
+      h("div", { class: "host-h" }, h("span", { class: "icon" }, hostKind(host)), h("span", { class: "name" }, shortHost(host)),
+        host.startsWith("devc:") ? h("span", { class: "chip small" }, "devcontainer") : null,
+        h("span", { class: "count" }, `${nLive} live${ss.length > nLive ? ` · ${ss.length - nLive} ended` : ""}`)),
+      h("div", { class: "sessions" }, ss.map(s => {
+        const idle = s.live && Date.now() - new Date(s.last_seen_at).getTime() > ttl / 2;
+        const dot = s.live ? (idle ? "idle" : "live") : "";
+        return h("div", { class: "sess" + (s.live ? "" : " ended") + (state.sel === s.id ? " sel" : ""), "data-id": s.id,
+            style: `--pc:${pcolor(s.project)}`, onclick: () => openDrawer(s.id) },
+          h("div", { class: "top" }, h("span", { class: "dot " + dot }), h("span", { class: "label" }, s.label),
+            h("span", { class: "seen", title: s.last_seen_at }, s.live ? ago(s.last_seen_at) : (s.end_reason || "ended") + " " + ago(s.ended_at || s.last_seen_at))),
+          h("div", { class: "meta" },
+            s.project ? h("span", {}, "▣ " + s.project) : null,
+            s.git_branch ? h("span", { class: "mono" }, "⎇ " + s.git_branch) : null,
+            h("span", { title: s.cwd }, (s.cwd || "").split("/").slice(-2).join("/"))),
+          s.status_text ? h("div", { class: "status", title: s.status_text }, s.status_text) : null,
+          h("div", { class: "badges" },
+            (held.get(s.id) || []).map(r => h("span", { class: "chip lease", title: "holds lease" }, "🔒 " + r)),
+            (queued.get(s.id) || []).map(r => h("span", { class: "chip queued", title: "waiting for lease" }, "⏳ " + r)),
+            (owners.get(s.id) || []).map(k => h("span", { class: "chip owner", title: "owner note" }, "✎ " + k)),
+            s.live ? (s.channels || []).filter(c => c !== "global").map(c =>
+              h("span", { class: "chip ch" + (state.fChan === c ? " on" : ""), title: "filter activity",
+                onclick: e => { e.stopPropagation(); setChan(state.fChan === c ? "" : c); } }, c)) : null));
+      })));
+    box.append(el);
+  }
+}
+
+function renderResources() {
+  const box = $("#resources"); box.replaceChildren();
+  const rs = state.ov.resources;
+  if (!rs.length) { box.append(h("div", { class: "empty" }, "No resources configured or in use.")); return; }
+  for (const r of rs) {
+    const slots = [];
+    for (let i = 0; i < Math.max(r.capacity, r.holders.length); i++) slots.push(h("span", { class: "slot" + (i < r.holders.length ? " used" : "") }));
+    box.append(h("div", { class: "res" },
+      h("div", { class: "res-h" }, h("span", { class: "n" }, r.name), r.description ? h("span", { class: "muted small" }, r.description) : null,
+        h("span", { class: "cap" }, `${r.holders.length}/${r.capacity}${r.queue.length ? ` · ${r.queue.length} queued` : ""}`)),
+      h("div", { class: "slots" }, slots),
+      r.holders.map(x => h("div", { class: "holder" }, h("span", { class: "dot live" }),
+        h("span", { class: "who" }, x.label || x.session.slice(0, 8)), h("span", { class: "hnote", title: x.note || "" }, x.note || ""),
+        h("span", { class: "exp", title: "held since " + x.since }, ago(x.since).replace(" ago", "") + " · " + until(x.expires_at)),
+        h("button", { class: "link", title: "force release", onclick: () => releaseLease(x) }, "✕"))),
+      r.queue.map((x, i) => h("div", { class: "holder" }, h("span", { class: "dot idle" }),
+        h("span", { class: "who" }, `#${i + 1} ${x.label || x.session.slice(0, 8)}`), h("span", { class: "hnote" }, x.note || ""),
+        h("span", { class: "exp" }, "waiting " + ago(x.since).replace(" ago", ""))))));
+  }
+}
+
+function renderChannels() {
+  const box = $("#channels"); box.replaceChildren();
+  const cs = state.ov.channels;
+  if (!cs.length) { box.append(h("div", { class: "empty", style: "padding:6px 8px" }, "No channels yet.")); return; }
+  const max = Math.max(1, ...cs.map(c => c.messages));
+  const sorted = [...cs].sort((a, b) => (b.members.length - a.members.length) || (new Date(b.last_at || 0) - new Date(a.last_at || 0)));
+  for (const c of sorted) {
+    box.append(h("div", { class: "chan" + (state.fChan === c.name ? " on" : ""), onclick: () => setChan(state.fChan === c.name ? "" : c.name), title: "filter activity by channel" },
+      h("span", { class: "members" }, c.members.slice(0, 8).map(id => {
+        const s = state.bySession.get(id);
+        return h("span", { class: "m", style: `background:${pcolor(s ? s.project : id)}`, title: s ? s.label : id });
+      })),
+      h("span", { class: "n" }, c.name),
+      h("span", { class: "c" }, `${c.members.length} live · ${c.messages} msgs${c.last_at ? " · " + ago(c.last_at) : ""}`),
+      h("span", { class: "bar" }, h("i", { style: `width:${(c.messages / max) * 100}%` }))));
+  }
+}
+
+function renderNotes() {
+  const box = $("#notes"); box.replaceChildren();
+  const pre = $("#noteFilter").value.trim();
+  const ns = state.ov.notes.filter(n => !pre || n.key.includes(pre));
+  if (!ns.length) { box.append(h("div", { class: "empty" }, pre ? "No notes under that prefix." : "No notes.")); return; }
+  const groups = new Map();
+  for (const n of ns) {
+    const parts = n.key.split("/"), g = parts.length > 2 ? parts[0] + " › " + parts[1] : parts[0];
+    (groups.get(g) || groups.set(g, []).get(g)).push(n);
+  }
+  for (const [g, list] of [...groups].sort((a, b) => a[0].localeCompare(b[0]))) {
+    box.append(h("div", { class: "note-group" }, h("div", { class: "g" }, `${g} · ${list.length}`),
+      list.sort((a, b) => a.key.localeCompare(b.key)).map(n => {
+        const by = state.bySession.get(n.updated_by);
+        return h("div", { class: "note" },
+          h("div", { class: "k" }, h("span", { title: n.key }, n.key.split("/").slice(2).join("/") || n.key), h("span", { class: "v" }, "v" + n.version),
+            h("button", { class: "link", title: "delete note", onclick: () => deleteNote(n) }, "✕")),
+          h("div", { class: "val" }, n.value),
+          h("div", { class: "by" }, `${by ? by.label : n.updated_by} · ${ago(n.updated_at)} · ${n.channel}` + (n.expires_at ? ` · expires ${until(n.expires_at).replace(" left", "")}` : "")));
+      })));
+  }
+}
+
+function renderChannelSelects() {
+  const names = state.ov.channels.map(c => c.name);
+  for (const id of ["#fChan", "#pChan"]) {
+    const sel = $(id), cur = id === "#fChan" ? state.fChan : sel.value;
+    const opts = id === "#fChan" ? [h("option", { value: "" }, "all")] : [];
+    for (const n of names.length ? names : ["global"]) opts.push(h("option", { value: n }, n));
+    if (cur && !names.includes(cur)) opts.push(h("option", { value: cur }, cur));
+    sel.replaceChildren(...opts);
+    sel.value = cur || (id === "#pChan" ? (names.includes("global") ? "global" : names[0] || "global") : "");
+  }
+}
+
+function msgVisible(m) {
+  if (!state.fPresence && isPresence(m)) return false;
+  if (state.fChan && m.channel !== state.fChan) return false;
+  if (state.fKind === "!event" && m.kind === "event") return false;
+  if (state.fKind && state.fKind !== "!event" && m.kind !== state.fKind) return false;
+  if (state.fText) {
+    const q = state.fText.toLowerCase();
+    if (!(m.body.toLowerCase().includes(q) || (m.from || "").toLowerCase().includes(q))) return false;
+  }
+  return true;
+}
+function renderFeed() {
+  const box = $("#feed");
+  const atBottom = box.scrollHeight - box.scrollTop - box.clientHeight < 40;
+  const vis = state.msgs.filter(msgVisible);
+  box.replaceChildren();
+  if (!vis.length) box.append(h("div", { class: "empty", style: "padding:10px 14px" }, "Nothing here yet."));
+  for (const m of vis) {
+    const s = state.bySession.get(m.session_id);
+    const el = h("div", { class: `msg ${m.kind}` + (m._new ? " new" : ""), title: `#${m.seq} · ${m.created_at}` },
+      h("span", { class: "t" }, hhmm(m.created_at)),
+      h("span", { class: "from", style: s ? `color:${pcolor(s.project)}` : "" }, m.from || m.session_id, h("span", { class: "chn" }, m.channel)),
+      h("span", { class: "b" }, m.kind !== "msg" && m.kind !== "event" ? h("span", { class: "kind" }, m.kind) : null,
+        m.reply_to ? h("span", { class: "muted small" }, `↩ #${m.reply_to} `) : null, m.body));
+    box.append(el);
+    delete m._new;
+  }
+  $("#feedCount").textContent = `${vis.length} of ${state.msgs.length}`;
+  if (atBottom) box.scrollTop = box.scrollHeight;
+  $("#stSeq").textContent = state.lastSeq;
+}
+
+// ---------- drawer ----------
+function openDrawer(id) { state.sel = id; renderDrawer(); $("#drawer").classList.add("open"); renderHosts(); }
+function closeDrawer() { state.sel = null; $("#drawer").classList.remove("open"); renderHosts(); }
+function renderDrawer() {
+  const s = state.bySession.get(state.sel);
+  if (!s) { closeDrawer(); return; }
+  const { held, queued } = leasesBySession();
+  $("#dDot").className = "dot " + (s.live ? "live" : "");
+  $("#dTitle").textContent = s.label;
+  const kv = (k, v) => v ? [h("span", { class: "k" }, k), h("span", { class: "v" }, v)] : [];
+  const mine = state.msgs.filter(m => m.session_id === s.id).slice(-30);
+  const notes = state.ov.notes.filter(n => n.updated_by === s.id);
+  $("#dBody").replaceChildren(
+    h("div", { class: "kv" },
+      kv("session", h("span", { class: "mono" }, s.id)), kv("project", s.project), kv("host", s.host), kv("cwd", h("span", { class: "mono" }, s.cwd)),
+      kv("branch", s.git_branch), kv("groups", (s.groups || []).join(", ")), kv("status", s.status_text),
+      kv("started", `${new Date(s.started_at).toLocaleString()} (${ago(s.started_at)})`), kv("last seen", ago(s.last_seen_at)),
+      s.ended_at ? kv("ended", `${ago(s.ended_at)} (${s.end_reason || "ended"})`) : [],
+      kv("channels", h("span", {}, (s.channels || []).map(c => h("span", { class: "chip ch", style: "margin:0 4px 4px 0", onclick: () => setChan(c) }, c)))),
+      kv("leases", [...(held.get(s.id) || []).map(r => "holds " + r), ...(queued.get(s.id) || []).map(r => "queued for " + r)].join(", "))),
+    notes.length ? h("div", {}, h("div", { class: "muted small", style: "margin-bottom:4px" }, "NOTES WRITTEN"),
+      notes.map(n => h("div", { class: "note" }, h("div", { class: "k" }, n.key), h("div", { class: "val" }, n.value)))) : null,
+    h("div", { class: "muted small", style: "margin:12px 0 4px" }, "RECENT MESSAGES"),
+    ...(mine.length ? mine.map(m => h("div", { class: "note" }, h("div", { class: "by" }, `${hhmm(m.created_at)} · ${m.channel} · ${m.kind}`), h("div", { class: "val" }, m.body)))
+      : [h("div", { class: "empty" }, "None in the loaded window.")]));
+}
+
+// ---------- actions ----------
+function setChan(c) { state.fChan = c; $("#fChan").value = c; if (c) $("#pChan").value = c; renderChannels(); renderHosts(); renderFeed(); }
+async function releaseLease(x) {
+  if (!x.lease_id) return;
+  try { await api("DELETE", "/v1/leases/" + encodeURIComponent(x.lease_id)); toast("lease released"); scheduleOverview(50); }
+  catch (e) { toast("release failed: " + e.message); }
+}
+async function deleteNote(n) {
+  try {
+    await api("DELETE", `/v1/note?key=${encodeURIComponent(n.key)}&session=${encodeURIComponent(humanId())}&if_version=${n.version}`);
+    toast("note deleted"); scheduleOverview(50);
+  } catch (e) { toast("delete failed: " + e.message); }
+}
+function humanId() { const a = ($("#pAs").value || "").trim() || "ui"; return "human:" + a.replace(/\s+/g, "-"); }
+async function post(e) {
+  e.preventDefault();
+  const body = $("#pBody").value;
+  if (!body.trim()) return;
+  localStorage.setItem(AS_KEY, $("#pAs").value.trim());
+  try {
+    await api("POST", "/v1/messages", { channel: $("#pChan").value || "global", session: humanId(), kind: $("#pKind").value, body });
+    $("#pBody").value = "";
+  } catch (err) { toast("post failed: " + err.message); }
+}
+
+// ---------- auth / boot ----------
+function logout(reason) {
+  localStorage.removeItem(TOKEN_KEY); state.token = "";
+  $("#app").hidden = true; $("#login").hidden = false; $("#loginErr").textContent = reason || "";
+}
+async function connect(tok) {
+  state.token = tok;
+  try { await api("GET", "/v1/overview?history=0s"); }
+  catch (e) { if (e.message !== "unauthorized") $("#loginErr").textContent = e.message; return; }
+  localStorage.setItem(TOKEN_KEY, tok);
+  $("#login").hidden = true; $("#app").hidden = false;
+  await loadOverview();
+  eventLoop();
+}
+function applyTheme(t) {
+  if (!t) t = matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
+  document.documentElement.dataset.theme = t;
+}
+function boot() {
+  applyTheme(localStorage.getItem(THEME_KEY));
+  $("#themeBtn").onclick = () => { const t = document.documentElement.dataset.theme === "dark" ? "light" : "dark"; localStorage.setItem(THEME_KEY, t); applyTheme(t); };
+  $("#logoutBtn").onclick = () => logout("");
+  $("#loginForm").onsubmit = e => { e.preventDefault(); const t = $("#tokenIn").value.trim(); if (t) connect(t); };
+  $("#dClose").onclick = closeDrawer;
+  document.addEventListener("keydown", e => { if (e.key === "Escape") closeDrawer(); });
+  $("#fChan").onchange = e => setChan(e.target.value);
+  $("#fKind").onchange = e => { state.fKind = e.target.value; renderFeed(); };
+  $("#fPresence").onchange = e => { state.fPresence = e.target.checked; renderFeed(); };
+  $("#fText").oninput = e => { state.fText = e.target.value; renderFeed(); };
+  $("#fClear").onclick = () => { state.fKind = state.fText = ""; $("#fKind").value = ""; $("#fText").value = ""; setChan(""); };
+  $("#history").onchange = e => { state.history = e.target.value; loadOverview(); };
+  $("#noteFilter").oninput = renderNotes;
+  $("#postForm").onsubmit = post;
+  $("#pBody").addEventListener("keydown", e => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); $("#postForm").requestSubmit(); } });
+  $("#pAs").value = localStorage.getItem(AS_KEY) || "";
+  // refresh relative times and catch expiries even when the bus is quiet
+  setInterval(() => { if (state.token && !$("#app").hidden) loadOverview(); }, 10000);
+
+  let tok = "";
+  const m = location.hash.match(/token=([^&]+)/);
+  if (m) { tok = decodeURIComponent(m[1]); history.replaceState(null, "", location.pathname + location.search); }
+  tok = tok || localStorage.getItem(TOKEN_KEY) || "";
+  if (tok) connect(tok); else logout("");
+}
+boot();
+</script>
+</body>
+</html>

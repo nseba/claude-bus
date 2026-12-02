@@ -325,7 +325,7 @@ func (r *Runner) userPrompt(in Input) (string, error) {
 	st := r.loadState(in.SessionID)
 	st.LastHeartbeat = r.Now()
 	defer r.saveState(in.SessionID, st)
-	msgs, err := r.client(time.Second).Read(context.Background(), bus.ReadRequest{Session: in.SessionID, SkipLeaseEvents: true, Limit: 50})
+	msgs, err := r.client(time.Second).Read(context.Background(), bus.ReadRequest{Session: in.SessionID, SkipLeaseEvents: true, SkipPresenceEvents: true, Limit: 50})
 	if err != nil || len(msgs) == 0 {
 		return "", err
 	}

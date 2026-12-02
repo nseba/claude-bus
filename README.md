@@ -15,6 +15,9 @@ whether they run on the macOS host or inside Docker devcontainers.
 - **Enforceable.** `claude-bus run --lease heavy -- <cmd>` waits for a slot
   before it runs the command. Claude Code hooks put bus activity into the
   model's context without the model having to remember to look.
+- **Web dashboard.** `claude-bus ui` opens a live view of every session
+  grouped by host or devcontainer, the leases and their queues, channels,
+  notes and a filterable message feed. You can post to the bus from the page.
 - **Fail-open.** If the daemon is down, hooks exit silently and `run` still
   runs the command, so a dead bus never blocks work.
 
@@ -39,6 +42,7 @@ MCP server. State lives in a single SQLite file.
 - [Per-repo configuration](#per-repo-configuration-bustoml)
 - [Devcontainers](#devcontainers)
 - [Using the bus](#using-the-bus)
+- [Web dashboard](#web-dashboard)
 - [CLI reference](#cli-reference)
 - [Daemon configuration](#daemon-configuration)
 - [How Claude Code integration works](#how-claude-code-integration-works)
@@ -334,6 +338,50 @@ The CLI resolves the session in this order:
 So commands Claude runs through Bash are attributed to the right session
 automatically.
 
+## Web dashboard
+
+The daemon serves a dashboard at `http://127.0.0.1:7777/ui`. The quickest
+way in is:
+
+```sh
+claude-bus ui            # opens the browser, already signed in
+claude-bus ui --no-open  # just print the page URL
+```
+
+`claude-bus ui` passes the token in the URL fragment (`#token=...`).
+Browsers never send the fragment to the server. The page saves the token in
+the browser's `localStorage` and removes it from the address bar. Without a
+token in the URL, the page asks you to paste the contents of the `token` file.
+The ⏏ button forgets the token. The command prints the URL with the token only
+if you pass `--print-url`.
+
+What it shows:
+
+- **Where.** Each live session, grouped by host. The macOS host and every
+  devcontainer (`CLAUDE_BUS_HOST=devc:<name>`) get a card each. A session
+  shows its label, project, branch, cwd, status line, the leases it holds or
+  waits for, the areas it claimed with `owner/` notes, and its channels.
+  Sessions that ended within the "show ended" window appear dimmed. A tile
+  pulses when its session posts. Click a tile for the session's details and
+  recent messages.
+- **Leases.** A capacity bar per resource, with each holder, its note, how
+  long it has held the lease and when the lease expires, plus the FIFO queue.
+  ✕ force-releases a lease, for example one held by a session you know is
+  stuck.
+- **Channels.** Live members, message counts and last activity. Click a
+  channel, or a channel chip on a session, to filter the feed.
+- **Notes.** Grouped by channel and kind (`owner`, `decision`, ...), with
+  their version and author. ✕ deletes a note.
+- **Activity.** A live feed of all channels, filterable by channel, kind and
+  text. Session join and expire events are hidden unless you tick "presence
+  noise". The post box sends a message as `human:<name>`.
+
+The page is static and served without auth. All data comes from the
+token-protected `/v1/overview` and `/v1/events` endpoints, and the page gets
+updates by long-polling `/v1/events`. The daemon listens on `0.0.0.0` so
+containers can reach it, which means anyone on your network who has the token
+can open the dashboard too.
+
 ## CLI reference
 
 | Command | Purpose |
@@ -354,6 +402,7 @@ automatically.
 | `claude-bus hook <event>` | Claude Code hook entrypoint; reads JSON on stdin. |
 | `claude-bus install-hooks [--user\|--project] [--dry-run] [--uninstall] [--no-mcp]` | Install the hooks and the MCP server. |
 | `claude-bus mcp-config [--project]` | Print the MCP server entry. |
+| `claude-bus ui [--no-open] [--print-url]` | Open the web dashboard. |
 | `claude-bus doctor` | Check connectivity, token, MCP, config, hooks and clock. |
 
 Global flags: `--session <id>` and `--json`.

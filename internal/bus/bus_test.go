@@ -427,3 +427,20 @@ func contains(s, sub string) bool {
 		return false
 	})())
 }
+
+func TestSkipPresenceEvents(t *testing.T) {
+	s := newSvc(t)
+	ctx := context.Background()
+	reg(t, s, "a", "global")
+	reg(t, s, "b", "global") // posts "b joined"
+	if _, err := s.Post(ctx, PostRequest{Channel: "global", Session: "b", Body: "real work"}); err != nil {
+		t.Fatal(err)
+	}
+	ms, err := s.Read(ctx, ReadRequest{Session: "a", SkipPresenceEvents: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(ms) != 1 || ms[0].Body != "real work" {
+		t.Fatalf("got %+v", ms)
+	}
+}

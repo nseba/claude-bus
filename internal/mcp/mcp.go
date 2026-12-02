@@ -263,7 +263,7 @@ func (t *tools) wait(ctx context.Context, req *sdk.CallToolRequest, in waitIn) (
 	if to > 600 {
 		to = 600
 	}
-	ms, err := t.svc.Wait(ctx, bus.ReadRequest{Session: id, Channels: in.Channels, SkipLeaseEvents: true}, time.Duration(to*float64(time.Second)))
+	ms, err := t.svc.Wait(ctx, bus.ReadRequest{Session: id, Channels: in.Channels, SkipLeaseEvents: true, SkipPresenceEvents: true}, time.Duration(to*float64(time.Second)))
 	if err != nil {
 		return toolErr(err)
 	}

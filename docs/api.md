@@ -29,7 +29,7 @@ Durations are given in seconds (`ttl_seconds`, `wait_seconds`,
 |---|---|---|
 | `POST /v1/messages` | `{channel, session, body, kind?, meta?, reply_to?}` | Message, including its `seq` |
 | `GET /v1/messages?channel=&channel=&limit=&session=` | | `{messages}`: the last `limit` messages (default 20), oldest first. Cursors are not touched. |
-| `POST /v1/read` | `{session, channels?, peek?, limit?, include_own?, attention?, skip_lease_events?}` | `{messages}`. Advances the session's cursors unless `peek` is set. |
+| `POST /v1/read` | `{session, channels?, peek?, limit?, include_own?, attention?, skip_lease_events?, skip_presence_events?}` | `{messages}`. Advances the session's cursors unless `peek` is set. |
 | `POST /v1/wait` | the `read` body plus `timeout_seconds` (default 30, max 600) | `{messages, timed_out}` |
 
 How reads behave:
@@ -86,6 +86,25 @@ A note whose TTL has expired counts as absent, so its version is 0.
 `POST /v1/digest` with `{session, channels?, max_messages?, note_prefixes?}`
 returns `{self, peers, messages, unread, resources, notes}` in one round trip.
 Its unread messages are marked as read. The SessionStart hook uses it.
+
+## Dashboard endpoints
+
+`GET /v1/overview?history=1h` returns a snapshot for the web UI:
+
+- `sessions`: every live session, plus sessions that ended within `history`,
+  each with a `live` flag.
+- `channels`: each channel's `messages`, `last_seq`, `last_at` and `members`
+  (the ids of its live sessions).
+- `resources`: lease holders and queues.
+- `notes`: all live notes.
+- `recent`: the last 200 messages across all channels, with `from` labels.
+- `last_seq`.
+
+`GET /v1/events?after=<seq>&timeout=25` long-polls for messages on every
+channel with `seq > after`. It returns `{messages}`, which is empty on
+timeout. It doesn't move any read cursor.
+
+`GET /ui` serves the dashboard page without auth. `GET /` redirects to it.
 
 ## MCP
 

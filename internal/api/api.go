@@ -68,6 +68,8 @@ func (s *Server) Register(mux *http.ServeMux) {
 	mux.HandleFunc("PUT /v1/note", s.noteSet)
 	mux.HandleFunc("DELETE /v1/note", s.noteDelete)
 	mux.HandleFunc("POST /v1/digest", s.digest)
+	mux.HandleFunc("GET /v1/overview", s.overview)
+	mux.HandleFunc("GET /v1/events", s.events)
 }
 
 func writeJSON(w http.ResponseWriter, code int, v any) {
@@ -338,6 +340,34 @@ func (s *Server) noteDelete(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
+func (s *Server) overview(w http.ResponseWriter, r *http.Request) {
+	hist, err := time.ParseDuration(r.URL.Query().Get("history"))
+	if err != nil || hist < 0 {
+		hist = time.Hour
+	}
+	o, err := s.svc.Overview(r.Context(), hist, 200)
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, o)
+}
+
+func (s *Server) events(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+	after, _ := strconv.ParseInt(q.Get("after"), 10, 64)
+	to, _ := strconv.ParseFloat(q.Get("timeout"), 64)
+	if to <= 0 {
+		to = 25
+	}
+	ms, err := s.svc.WaitEvents(r.Context(), after, time.Duration(to*float64(time.Second)))
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"messages": ms})
+}
+
 // DigestRequest asks for everything a session-start digest needs, in one round trip.
 type DigestRequest struct {
 	Session      string   `json:"session"`
@@ -388,7 +418,7 @@ func (s *Server) digest(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
-	msgs, err := s.svc.Read(ctx, bus.ReadRequest{Session: req.Session, Channels: chs, Limit: 500, SkipLeaseEvents: true})
+	msgs, err := s.svc.Read(ctx, bus.ReadRequest{Session: req.Session, Channels: chs, Limit: 500, SkipLeaseEvents: true, SkipPresenceEvents: true})
 	if err != nil {
 		writeErr(w, err)
 		return

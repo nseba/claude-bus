@@ -19,6 +19,7 @@ import (
 	"github.com/nseba/claude-bus/internal/config"
 	"github.com/nseba/claude-bus/internal/mcp"
 	"github.com/nseba/claude-bus/internal/store"
+	"github.com/nseba/claude-bus/internal/ui"
 )
 
 // Handler builds the authenticated HTTP handler for svc.
@@ -27,7 +28,8 @@ func Handler(svc *bus.Service, token string) http.Handler {
 	api.New(svc).Register(mux)
 	h := mcp.Handler(svc)
 	mux.Handle("/mcp", h)
-	return api.Auth(token, mux, "/v1/health")
+	ui.Register(mux)
+	return api.Auth(token, mux, "/v1/health", "/ui", "/")
 }
 
 // Options configures Run.

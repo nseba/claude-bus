@@ -3,8 +3,11 @@ package main
 import (
 	"encoding/json"
 	"fmt"
+	"net/url"
 	"os"
+	"os/exec"
 	"os/signal"
+	"runtime"
 	"strings"
 	"syscall"
 	"text/tabwriter"
@@ -14,6 +17,7 @@ import (
 
 	"github.com/nseba/claude-bus/internal/bus"
 	"github.com/nseba/claude-bus/internal/client"
+	"github.com/nseba/claude-bus/internal/config"
 	"github.com/nseba/claude-bus/internal/daemon"
 )
 
@@ -137,7 +141,7 @@ func waitCmd() *cobra.Command {
 With --timeout it exits 3 when nothing arrived. Lease churn events are skipped.`,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			cl := newClient()
-			req := bus.ReadRequest{Session: sessionID(), Channels: args, Peek: peek, SkipLeaseEvents: true}
+			req := bus.ReadRequest{Session: sessionID(), Channels: args, Peek: peek, SkipLeaseEvents: true, SkipPresenceEvents: true}
 			var deadline time.Time
 			if timeout > 0 {
 				deadline = time.Now().Add(timeout)
@@ -490,4 +494,47 @@ func firstLine(s string, n int) string {
 		s = s[:n] + "…"
 	}
 	return s
+}
+
+func uiCmd() *cobra.Command {
+	var printURL, noOpen bool
+	c := &cobra.Command{
+		Use:   "ui",
+		Short: "Open the web dashboard in a browser (passes the token in the URL fragment)",
+		Long: `Opens <bus url>/ui in the default browser. The token travels in the URL
+fragment (#token=...), which browsers never send to the server; the page keeps it
+in localStorage and removes it from the address bar.
+
+The token is not printed unless you pass --print-url.`,
+		RunE: func(cmd *cobra.Command, args []string) error {
+			base := strings.TrimRight(config.ClientURL(), "/")
+			base = strings.Replace(base, "://0.0.0.0", "://127.0.0.1", 1)
+			page := base + "/ui"
+			tok, err := config.ClientToken()
+			if err != nil {
+				return fmt.Errorf("token: %w", err)
+			}
+			full := page + "#token=" + url.QueryEscape(tok)
+			if printURL {
+				fmt.Println(full)
+			} else {
+				fmt.Println(page)
+			}
+			if noOpen {
+				return nil
+			}
+			opener := "xdg-open"
+			if runtime.GOOS == "darwin" {
+				opener = "open"
+			}
+			if _, err := exec.LookPath(opener); err != nil {
+				fmt.Fprintln(os.Stderr, "no browser opener found; open the URL above and paste the token from", config.ClientTokenFile())
+				return nil
+			}
+			return exec.Command(opener, full).Start()
+		},
+	}
+	c.Flags().BoolVar(&printURL, "print-url", false, "print the URL including the token")
+	c.Flags().BoolVar(&noOpen, "no-open", false, "don't launch a browser")
+	return c
 }
