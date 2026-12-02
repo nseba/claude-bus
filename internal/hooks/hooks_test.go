@@ -44,6 +44,18 @@ func TestMergeHooksPreservesOthersAndIsIdempotent(t *testing.T) {
 	}
 }
 
+func TestMergeKeepsEmptyHookListsAsArrays(t *testing.T) {
+	s := map[string]any{"hooks": map[string]any{"PostToolUse": []any{map[string]any{"matcher": "Edit", "hooks": []any{}}}}}
+	s = MergeHooks(s, "claude-bus")
+	g := s["hooks"].(map[string]any)["PostToolUse"].([]any)[0].(map[string]any)
+	if g["hooks"] == nil {
+		t.Fatal("empty hooks list became null")
+	}
+	if _, ok := g["hooks"].([]any); !ok {
+		t.Fatalf("hooks is %T", g["hooks"])
+	}
+}
+
 func TestPortableHookCommand(t *testing.T) {
 	c := HookCommand(PortableBin, "SessionStart")
 	if c != `"$HOME/.local/bin/claude-bus" hook SessionStart 2>/dev/null || true` || !isOurs(c) {

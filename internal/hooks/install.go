@@ -76,7 +76,7 @@ func MergeHooks(settings map[string]any, bin string) map[string]any {
 				continue
 			}
 			hs, _ := gm["hooks"].([]any)
-			var keepH []any
+			keepH := []any{}
 			for _, h := range hs {
 				hm, _ := h.(map[string]any)
 				if c, _ := hm["command"].(string); hm != nil && isOurs(c) {
@@ -118,7 +118,7 @@ func RemoveHooks(settings map[string]any) map[string]any {
 				continue
 			}
 			hs, _ := gm["hooks"].([]any)
-			var keepH []any
+			keepH := []any{}
 			for _, h := range hs {
 				hm, _ := h.(map[string]any)
 				if c, _ := hm["command"].(string); hm != nil && isOurs(c) {
