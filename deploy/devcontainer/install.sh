@@ -7,7 +7,13 @@
 #      default /opt/claude-bus, populated on the host by `make share`)
 #   2. the GitHub release named by $CLAUDE_BUS_VERSION (default: latest)
 #
-# Then runs `claude-bus install-hooks --user` unless CLAUDE_BUS_SKIP_HOOKS=1.
+# Then wires Claude Code (unless CLAUDE_BUS_SKIP_HOOKS=1):
+#   CLAUDE_BUS_MODE=plugin (default when the claude CLI is present): installs
+#     the session-bus plugin (hooks, MCP tools, skills) and removes any
+#     install-hooks entries; falls back to install-hooks if that fails
+#     (for example without network access to GitHub).
+#   CLAUDE_BUS_MODE=hooks: `claude-bus install-hooks --user` only.
+# CLAUDE_BUS_PLUGIN_SOURCE overrides the plugin marketplace (default nseba/claude-bus).
 # Never fails the container build: problems are reported and the script exits 0.
 set -uo pipefail
 
@@ -71,8 +77,17 @@ if [ "$dest" != "$HOME/.local/bin" ]; then
   ln -sfn "$dest/claude-bus" "$HOME/.local/bin/claude-bus"
 fi
 
+mode="${CLAUDE_BUS_MODE:-}"
+if [ -z "$mode" ]; then
+  if command -v claude >/dev/null 2>&1; then mode=plugin; else mode=hooks; fi
+fi
 if [ "${CLAUDE_BUS_SKIP_HOOKS:-0}" != 1 ]; then
-  "$dest/claude-bus" install-hooks --user || log "install-hooks failed (run it manually later)"
+  if [ "$mode" = plugin ] && "$dest/claude-bus" install-plugin --source "${CLAUDE_BUS_PLUGIN_SOURCE:-nseba/claude-bus}"; then
+    log "session-bus plugin installed"
+  else
+    [ "$mode" = plugin ] && log "plugin install failed; falling back to install-hooks"
+    "$dest/claude-bus" install-hooks --user || log "install-hooks failed (run it manually later)"
+  fi
 fi
 "$dest/claude-bus" doctor || log "doctor reported problems (is the daemon running on the host?)"
 exit 0

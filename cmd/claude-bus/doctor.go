@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"net"
 	"net/http"
@@ -100,13 +101,19 @@ func doctorCmd() *cobra.Command {
 			fmt.Println("claude code")
 			found := false
 			for _, p := range []string{filepath.Join(config.ClaudeConfigDir(), "settings.json"), filepath.Join(config.GitRoot(cwd), ".claude", "settings.json")} {
-				if s, err := hooks.ReadJSONFile(p); err == nil && hasOurHooks(s) {
-					ok("hooks installed in %s", p)
+				if s, err := hooks.ReadJSONFile(p); err == nil && hooks.HasHooks(s) {
+					ok("hooks installed in %s (install-hooks)", p)
 					found = true
 				}
 			}
-			if !found {
-				warn("no claude-bus hooks found; run: claude-bus install-hooks")
+			plugin := pluginInstalled()
+			switch {
+			case plugin && found:
+				ok("plugin %s installed; it stays quiet while the install-hooks entries exist (claude-bus install-plugin removes them)", pluginID)
+			case plugin:
+				ok("plugin %s installed (hooks, MCP tools, skills)", pluginID)
+			case !found:
+				warn("no claude-bus hooks found; run: claude-bus install-plugin (or claude-bus install-hooks)")
 			}
 			if failed > 0 {
 				return exitError{code: 1}
@@ -123,22 +130,23 @@ func sourceOf(env, def string) string {
 	return def
 }
 
-func hasOurHooks(s map[string]any) bool {
-	hs, _ := s["hooks"].(map[string]any)
-	for _, v := range hs {
-		groups, _ := v.([]any)
-		for _, g := range groups {
-			gm, _ := g.(map[string]any)
-			list, _ := gm["hooks"].([]any)
-			for _, h := range list {
-				hm, _ := h.(map[string]any)
-				if c, _ := hm["command"].(string); strings.Contains(c, "claude-bus") && strings.Contains(c, " hook ") {
-					return true
-				}
-			}
-		}
+// pluginInstalled reports whether the session-bus plugin is installed and
+// not disabled in user settings.
+func pluginInstalled() bool {
+	var reg struct {
+		Plugins map[string]json.RawMessage `json:"plugins"`
 	}
-	return false
+	b, err := os.ReadFile(filepath.Join(config.ClaudeConfigDir(), "plugins", "installed_plugins.json"))
+	if err != nil || json.Unmarshal(b, &reg) != nil {
+		return false
+	}
+	if _, ok := reg.Plugins[pluginID]; !ok {
+		return false
+	}
+	s, _ := hooks.ReadJSONFile(filepath.Join(config.ClaudeConfigDir(), "settings.json"))
+	en, _ := s["enabledPlugins"].(map[string]any)
+	v, set := en[pluginID]
+	return !set || v == true
 }
 
 func mcpProbe(base, tok string) (int, error) {

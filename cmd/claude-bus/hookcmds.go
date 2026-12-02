@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -16,7 +17,8 @@ import (
 )
 
 func hookCmd() *cobra.Command {
-	return &cobra.Command{
+	var fromPlugin bool
+	c := &cobra.Command{
 		Use:   "hook <event>",
 		Short: "Claude Code hook entrypoint (reads hook JSON on stdin; always exits 0)",
 		Args:  cobra.MaximumNArgs(1),
@@ -25,9 +27,32 @@ func hookCmd() *cobra.Command {
 			if len(args) == 1 {
 				ev = args[0]
 			}
+			if fromPlugin && settingsHooksInstalled() {
+				_, _ = io.Copy(io.Discard, os.Stdin)
+				return // install-hooks entries run instead; don't double up
+			}
 			hooks.NewRunner().Run(ev, os.Stdin, os.Stdout)
 		},
 	}
+	c.Flags().BoolVar(&fromPlugin, "plugin", false, "called by the Claude Code plugin: stay silent if install-hooks entries exist")
+	return c
+}
+
+// settingsHooksInstalled reports claude-bus hooks in the user's or the
+// current project's Claude settings.
+func settingsHooksInstalled() bool {
+	paths := []string{filepath.Join(config.ClaudeConfigDir(), "settings.json")}
+	if cwd, err := os.Getwd(); err == nil {
+		if root := config.GitRoot(cwd); root != "" {
+			paths = append(paths, filepath.Join(root, ".claude", "settings.json"), filepath.Join(root, ".claude", "settings.local.json"))
+		}
+	}
+	for _, p := range paths {
+		if s, err := hooks.ReadJSONFile(p); err == nil && hooks.HasHooks(s) {
+			return true
+		}
+	}
+	return false
 }
 
 func mcpHeadersCmd() *cobra.Command {
@@ -233,4 +258,75 @@ func installUserMCP(bin string, uninstall, dryRun bool) error {
 	}
 	fmt.Printf("registered MCP server claude-bus at %s/mcp (user scope)\n", config.ClientURL())
 	return nil
+}
+
+// DefaultPluginSource is the marketplace the plugin is installed from.
+const DefaultPluginSource = "nseba/claude-bus"
+
+// pluginID is the plugin's id in its marketplace ("claude-" names are reserved
+// for Anthropic, so the plugin is called session-bus).
+const pluginID = "session-bus@session-bus"
+
+func installPluginCmd() *cobra.Command {
+	var source, scope string
+	var keepLegacy, uninstall bool
+	c := &cobra.Command{
+		Use:   "install-plugin",
+		Short: "Install the session-bus Claude Code plugin (hooks, MCP tools, skills) and remove install-hooks entries",
+		Long: `Adds the session-bus plugin marketplace (this repository) and installs the plugin with the
+claude CLI. The plugin provides the same hooks and MCP tools as install-hooks,
+plus skills and slash commands. Unless --keep-legacy is given, hooks and the
+user-scope MCP server written by install-hooks are removed afterwards so
+nothing runs twice. --uninstall removes the plugin again.`,
+		RunE: func(cmd *cobra.Command, args []string) error {
+			claude, err := exec.LookPath("claude")
+			if err != nil {
+				return errors.New("claude CLI not found on PATH")
+			}
+			run := func(args ...string) error {
+				out, err := exec.Command(claude, args...).CombinedOutput()
+				msg := strings.TrimSpace(string(out))
+				if err != nil {
+					return fmt.Errorf("claude %s: %v: %s", strings.Join(args, " "), err, msg)
+				}
+				if msg != "" {
+					fmt.Println(msg)
+				}
+				return nil
+			}
+			if uninstall {
+				return run("plugin", "uninstall", pluginID, "--scope", scope)
+			}
+			if err := run("plugin", "marketplace", "add", source, "--scope", scope); err != nil {
+				// Already added: refresh it instead.
+				if err2 := run("plugin", "marketplace", "update", "session-bus"); err2 != nil {
+					return err
+				}
+			}
+			if err := run("plugin", "install", pluginID, "--scope", scope); err != nil {
+				return err
+			}
+			if keepLegacy {
+				return nil
+			}
+			p := filepath.Join(config.ClaudeConfigDir(), "settings.json")
+			if s, err := hooks.ReadJSONFile(p); err == nil && hooks.HasHooks(s) {
+				backup, err := hooks.WriteJSONFile(p, hooks.RemoveHooks(s))
+				if err != nil {
+					return err
+				}
+				fmt.Printf("removed install-hooks entries from %s (backup: %s)\n", p, backup)
+			}
+			if exec.Command(claude, "mcp", "remove", "--scope", "user", "claude-bus").Run() == nil {
+				fmt.Println("removed user-scope MCP server claude-bus (the plugin provides it now)")
+			}
+			fmt.Println("restart Claude Code sessions to load the plugin")
+			return nil
+		},
+	}
+	c.Flags().StringVar(&source, "source", DefaultPluginSource, "marketplace source: owner/repo, git URL or local path")
+	c.Flags().StringVar(&scope, "scope", "user", "user | project | local")
+	c.Flags().BoolVar(&keepLegacy, "keep-legacy", false, "keep hooks and MCP server written by install-hooks")
+	c.Flags().BoolVar(&uninstall, "uninstall", false, "uninstall the plugin")
+	return c
 }

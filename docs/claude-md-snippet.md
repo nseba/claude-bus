@@ -1,5 +1,7 @@
 # CLAUDE.md snippet
 
+With the `session-bus` plugin installed, its skills already teach Claude these
+conventions. The snippet is still useful as a short reminder in `CLAUDE.md`.
 Paste the block below into your user-level `~/.claude/CLAUDE.md` or into a
 project's `CLAUDE.md`. Edit the project name and the heavy commands to match
 the project.

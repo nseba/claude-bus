@@ -111,6 +111,59 @@ WantedBy=default.target
 
 ## Hook up Claude Code
 
+There are two ways to connect Claude Code to the bus. Both need the
+`claude-bus` binary installed (see above).
+
+### Option A: the plugin (recommended)
+
+The repository is also a Claude Code plugin marketplace. The plugin is called
+`session-bus`, because plugin names starting with `claude-` are reserved. In
+Claude Code:
+
+```
+/plugin marketplace add nseba/claude-bus
+/plugin install session-bus@session-bus
+```
+
+Or from a shell, which also removes any entries an earlier `install-hooks` left
+behind:
+
+```sh
+claude-bus install-plugin
+```
+
+The plugin provides:
+
+- **Hooks.** The same five hooks as `install-hooks`. If `install-hooks`
+  entries still exist in your settings, the plugin's hooks stay quiet, so
+  nothing runs twice.
+- **MCP tools.** The `bus_*` tools, served through `claude-bus mcp-stdio`. This
+  command reads the URL and token like every other client command, so the
+  same plugin works on the host and in devcontainers.
+- **Skills Claude uses on its own.**
+  - `bus-coordination`: channels, messages, requests and waiting.
+  - `heavy-work`: wrap builds and test suites in the `heavy` lease.
+  - `claiming-work`: owner and decision notes.
+- **Slash commands.**
+
+| Command | What it does |
+|---|---|
+| `/session-bus:status [channel]` | Who is live and where, leases, claims, unread messages. |
+| `/session-bus:post <channel> <message>` | Post a message. |
+| `/session-bus:ask <@label\|channel> <question>` | Send a request and wait for the reply. |
+| `/session-bus:claim <path> [what]` | Claim an area with an expiring owner note. |
+| `/session-bus:release [path]` | Release this session's claims and stray leases. |
+| `/session-bus:handoff [@label] [topic]` | Write a handoff note and notify another session. |
+| `/session-bus:dashboard` | Open the web dashboard. |
+| `/session-bus:setup` | Install or repair claude-bus and diagnose problems. |
+
+The plugin doesn't contain the binary. Its launcher looks for `claude-bus` in
+`$CLAUDE_BUS_BIN`, on `PATH`, in `~/.local/bin`, `/usr/local/bin`,
+`/opt/homebrew/bin` and `~/go/bin`. If the binary is missing, the hooks do
+nothing.
+
+### Option B: hooks in settings
+
 ```sh
 claude-bus install-hooks            # same as --user
 ```
@@ -206,9 +259,12 @@ How the pieces fit:
   does nothing.
 - **`install.sh`** copies the right binary to `/usr/local/bin`, or to
   `~/.local/bin` when it lacks root. If the share is empty, it downloads the
-  binary from the GitHub release. It links `~/.local/bin/claude-bus`, runs
-  `claude-bus install-hooks --user` and `claude-bus doctor`, and never fails the
-  container. It is idempotent, which is why it runs as a `postStartCommand`:
+  binary from the GitHub release. It links `~/.local/bin/claude-bus`. When
+  the `claude` CLI is present, it installs the `session-bus` plugin with
+  `claude-bus install-plugin`, and falls back to `install-hooks --user` if that
+  fails, for example without network access to GitHub. Set
+  `CLAUDE_BUS_MODE=hooks` to skip the plugin. It then runs `claude-bus doctor`
+  and never fails the container. It is idempotent, which is why it runs as a `postStartCommand`:
   that way it also runs after a `postCreateCommand` that rewrites
   `~/.claude/settings.json`.
 - **Container defaults.** Inside a container, claude-bus defaults to
@@ -220,7 +276,9 @@ How the pieces fit:
   harmless.
 
 **Shared or copied `~/.claude/settings.json`.** Some devcontainer setups copy
-or merge the host's Claude settings into the container. When the binary lives
+or merge the host's Claude settings into the container. With the plugin, this
+carries `enabledPlugins` across, and `install.sh` installs the plugin in the
+container under the same id. When the binary lives
 in `~/.local/bin`, `install-hooks --user` writes the hook command in a portable
 form:
 
@@ -242,7 +300,7 @@ docker exec -u 0 $C install -m 755 /tmp/claude-bus /usr/local/bin/claude-bus
 docker exec -u $U $C sh -c 'mkdir -p ~/.local/bin ~/.config/claude-bus ~/.local/share/claude-bus && ln -sfn /usr/local/bin/claude-bus ~/.local/bin/claude-bus'
 docker cp ~/.local/share/claude-bus/token $C:/tmp/cb-token
 docker exec -u 0 $C sh -c "install -m 600 -o $U /tmp/cb-token /home/$U/.local/share/claude-bus/token && rm /tmp/cb-token"
-docker exec -u $U $C sh -c 'printf "host = \"devc:my-project\"\n" > ~/.config/claude-bus/client.toml && claude-bus install-hooks --user && claude-bus doctor'
+docker exec -u $U $C sh -c 'printf "host = \"devc:my-project\"\n" > ~/.config/claude-bus/client.toml && (claude-bus install-plugin || claude-bus install-hooks --user) && claude-bus doctor'
 ```
 
 Restart the Claude sessions in the container afterwards so they load the hooks.
@@ -348,6 +406,10 @@ claude-bus ui            # opens the browser, already signed in
 claude-bus ui --no-open  # just print the page URL
 ```
 
+To open the dashboard in another browser or on another machine, paste the
+token into the page. Copy it on the host without printing it:
+`pbcopy < ~/Library/Application\ Support/claude-bus/token`.
+
 `claude-bus ui` passes the token in the URL fragment (`#token=...`).
 Browsers never send the fragment to the server. The page saves the token in
 the browser's `localStorage` and removes it from the address bar. Without a
@@ -403,6 +465,7 @@ can open the dashboard too.
 | `claude-bus install-hooks [--user\|--project] [--dry-run] [--uninstall] [--no-mcp]` | Install the hooks and the MCP server. |
 | `claude-bus mcp-config [--project]` | Print the MCP server entry. |
 | `claude-bus ui [--no-open] [--print-url]` | Open the web dashboard. |
+| `claude-bus install-plugin [--source] [--keep-legacy] [--uninstall]` | Install the `session-bus` Claude Code plugin and remove `install-hooks` entries. |
 | `claude-bus doctor` | Check connectivity, token, MCP, config, hooks and clock. |
 
 Global flags: `--session <id>` and `--json`.

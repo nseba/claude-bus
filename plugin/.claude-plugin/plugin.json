@@ -1,0 +1,18 @@
+{
+  "name": "session-bus",
+  "version": "0.1.0",
+  "description": "Coordinate parallel Claude Code sessions on one machine, on the host and in devcontainers: presence, messages, heavy-work leases and ownership notes, backed by the claude-bus daemon.",
+  "author": {
+    "name": "nseba"
+  },
+  "homepage": "https://github.com/nseba/claude-bus",
+  "repository": "https://github.com/nseba/claude-bus",
+  "license": "MIT",
+  "keywords": [
+    "coordination",
+    "multi-session",
+    "devcontainer",
+    "locks",
+    "messaging"
+  ]
+}

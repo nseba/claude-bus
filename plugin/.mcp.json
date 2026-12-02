@@ -1,0 +1,6 @@
+{
+  "claude-bus": {
+    "command": "${CLAUDE_PLUGIN_ROOT}/bin/claude-bus",
+    "args": ["mcp-stdio"]
+  }
+}

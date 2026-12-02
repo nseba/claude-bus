@@ -1,0 +1,16 @@
+#!/bin/sh
+# Launcher used by the claude-bus plugin's hooks and MCP server. The plugin
+# does not ship the binary; this finds an installed one. Hooks stay silent
+# when it is missing, so a machine without claude-bus never shows hook errors.
+marker='claude-bus-plugin-launcher'
+for c in "${CLAUDE_BUS_BIN:-}" "$(command -v claude-bus 2>/dev/null)" \
+  "$HOME/.local/bin/claude-bus" /usr/local/bin/claude-bus /opt/homebrew/bin/claude-bus "$HOME/go/bin/claude-bus"; do
+  [ -n "$c" ] && [ -x "$c" ] || continue
+  # Skip this launcher itself (e.g. when the plugin's bin/ is on PATH).
+  head -c 512 "$c" 2>/dev/null | grep -q "$marker" && continue
+  # shellcheck disable=SC2093 # exec replaces the shell; only reached if exec fails
+  exec "$c" "$@"
+done
+[ "${1:-}" = hook ] && exit 0
+echo "claude-bus: binary not found. Install it (https://github.com/nseba/claude-bus#install-on-macos) or set CLAUDE_BUS_BIN." >&2
+exit 127

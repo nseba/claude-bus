@@ -203,3 +203,23 @@ func MCPServerConfig(bin, url string) map[string]any {
 		"headersHelper": shellQuote(bin) + " mcp-headers",
 	}
 }
+
+// HasHooks reports whether a settings document already contains claude-bus
+// hook entries (installed with install-hooks).
+func HasHooks(settings map[string]any) bool {
+	hooks, _ := settings["hooks"].(map[string]any)
+	for _, v := range hooks {
+		groups, _ := v.([]any)
+		for _, g := range groups {
+			gm, _ := g.(map[string]any)
+			hs, _ := gm["hooks"].([]any)
+			for _, h := range hs {
+				hm, _ := h.(map[string]any)
+				if c, _ := hm["command"].(string); isOurs(c) {
+					return true
+				}
+			}
+		}
+	}
+	return false
+}
