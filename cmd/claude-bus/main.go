@@ -42,7 +42,7 @@ func main() {
 	root.PersistentFlags().StringVar(&flagSession, "session", "", "session id (default: $CLAUDE_BUS_SESSION, $CLAUDE_CODE_SESSION_ID, human:<user>)")
 	root.PersistentFlags().BoolVar(&flagJSON, "json", false, "print JSON")
 	root.AddCommand(daemonCmd(), whoCmd(), postCmd(), readCmd(), tailCmd(), leaseCmd(), runCmd(), noteCmd(),
-		hookCmd(), installHooksCmd(), doctorCmd(), mcpConfigCmd())
+		hookCmd(), installHooksCmd(), doctorCmd(), mcpConfigCmd(), mcpHeadersCmd())
 	if err := root.Execute(); err != nil {
 		var ee exitError
 		if errors.As(err, &ee) {

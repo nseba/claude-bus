@@ -70,15 +70,15 @@ type Resource struct {
 
 // Daemon is the daemon config (<data dir>/config.toml).
 type Daemon struct {
-	Listen             string              `toml:"listen"`
-	PresenceTTL        Duration            `toml:"presence_ttl"`
-	DefaultLeaseTTL    Duration            `toml:"default_lease_ttl"`
-	RetentionDays      int                 `toml:"retention_days"`
-	RetentionMessages  int                 `toml:"retention_messages"`
-	JoinBacklog        Duration            `toml:"join_backlog"`
-	ReaperTick         Duration            `toml:"reaper_tick"`
-	TicketGrace        Duration            `toml:"ticket_grace"`
-	Resources          map[string]Resource `toml:"resources"`
+	Listen            string              `toml:"listen"`
+	PresenceTTL       Duration            `toml:"presence_ttl"`
+	DefaultLeaseTTL   Duration            `toml:"default_lease_ttl"`
+	RetentionDays     int                 `toml:"retention_days"`
+	RetentionMessages int                 `toml:"retention_messages"`
+	JoinBacklog       Duration            `toml:"join_backlog"`
+	ReaperTick        Duration            `toml:"reaper_tick"`
+	TicketGrace       Duration            `toml:"ticket_grace"`
+	Resources         map[string]Resource `toml:"resources"`
 }
 
 // DefaultDaemon returns the built-in defaults.

@@ -507,7 +507,7 @@ func (s *Service) readLocked(ctx context.Context, r ReadRequest) ([]store.Messag
 		}
 		last := msgs[len(msgs)-1].Seq
 		for _, m := range msgs {
-			own := m.SessionID == r.Session
+			own := m.SessionID == r.Session || (m.Kind == "event" && eventSession(m) == r.Session)
 			if own && !r.IncludeOwn {
 				continue
 			}
@@ -572,6 +572,15 @@ func (s *Service) attnCursorLocked(ctx context.Context, session, ch string, main
 		return main, nil
 	}
 	return cur, nil
+}
+
+// eventSession returns the session an auto-posted event is about.
+func eventSession(m store.Message) string {
+	var meta struct {
+		Session string `json:"session"`
+	}
+	_ = json.Unmarshal(m.Meta, &meta)
+	return meta.Session
 }
 
 func isLeaseEvent(m store.Message) bool {
