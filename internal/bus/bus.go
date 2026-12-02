@@ -281,7 +281,14 @@ func defaultLabel(r RegisterRequest) string {
 		l = p + "#" + strings.ToLower(r.ID[:4])
 	}
 	if r.Host != "" && r.Host != "host" {
-		l += "@" + strings.TrimPrefix(r.Host, "container:")
+		h := r.Host
+		if i := strings.LastIndex(h, ":"); i >= 0 {
+			h = h[i+1:] // "devc:api" → "api", "container:3f2a…" → "3f2a…"
+		}
+		if len(h) > 12 {
+			h = h[:12]
+		}
+		l += "@" + h
 	}
 	return l
 }

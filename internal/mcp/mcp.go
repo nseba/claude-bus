@@ -27,10 +27,21 @@ const (
 
 // Handler returns the Streamable HTTP handler. It is stateless: every request
 // is self-contained, so daemon restarts never break a client's MCP session.
+//
+// The SDK's localhost DNS-rebinding guard is disabled: containers reach the
+// daemon as host.docker.internal, which some engines (OrbStack, Docker
+// Desktop) deliver on the loopback interface, and the guard would reject
+// that Host header. Rebinding protection is redundant here because every
+// request needs the bearer token, and cross-origin browser requests are
+// rejected by CrossOriginProtection.
 func Handler(svc *bus.Service) http.Handler {
 	srv := NewServer(svc)
 	return sdk.NewStreamableHTTPHandler(func(*http.Request) *sdk.Server { return srv },
-		&sdk.StreamableHTTPOptions{Stateless: true, JSONResponse: true})
+		&sdk.StreamableHTTPOptions{
+			Stateless: true, JSONResponse: true,
+			DisableLocalhostProtection: true,
+			CrossOriginProtection:      http.NewCrossOriginProtection(),
+		})
 }
 
 type tools struct{ svc *bus.Service }

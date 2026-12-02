@@ -1,0 +1,17 @@
+version: "2"
+linters:
+  settings:
+    errcheck:
+      # Close/print errors on these paths are not actionable.
+      exclude-functions:
+        - (io.Closer).Close
+        - (*database/sql.DB).Close
+        - (*database/sql.Rows).Close
+        - (*database/sql.Tx).Rollback
+        - (*os.File).Close
+        - (*github.com/nseba/claude-bus/internal/store.Store).Close
+        - (*github.com/modelcontextprotocol/go-sdk/mcp.ClientSession).Close
+        - fmt.Fprintf
+        - fmt.Fprintln
+        - os.RemoveAll
+        - syscall.Kill

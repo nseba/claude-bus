@@ -229,7 +229,7 @@ func acquireForRun(cl *client.Client, o runOpts, sig chan os.Signal) (*leaseInfo
 			return nil, exitInterrupted, false
 		}
 		if res.err != nil {
-			if fatalAPIError(res.err) && !(req.Ticket != "" && client.IsNotFound(res.err)) {
+			if fatalAPIError(res.err) && (req.Ticket == "" || !client.IsNotFound(res.err)) {
 				fmt.Fprintf(os.Stderr, "claude-bus: %v\n", res.err)
 				return nil, 2, false
 			}

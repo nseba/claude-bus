@@ -1,0 +1,24 @@
+// Merge these keys into your .devcontainer/devcontainer.json.
+// Prerequisite on the macOS host: `make install-macos` (runs the daemon and
+// fills ~/.local/share/claude-bus with the Linux binaries and install.sh).
+{
+  "containerEnv": {
+    // Docker Desktop resolves host.docker.internal to the macOS host.
+    "CLAUDE_BUS_URL": "http://host.docker.internal:7777",
+    // Token: read-only mount of the host's token file (see "mounts").
+    // Alternative: "CLAUDE_BUS_TOKEN": "${localEnv:CLAUDE_BUS_TOKEN}" if the
+    // variable is exported in the environment that starts your editor.
+    "CLAUDE_BUS_TOKEN_FILE": "/run/claude-bus/token",
+    // How this container shows up in `claude-bus who`.
+    "CLAUDE_BUS_HOST": "devc:${localWorkspaceFolderBasename}"
+  },
+  "mounts": [
+    "source=${localEnv:HOME}/.local/share/claude-bus,target=/opt/claude-bus,type=bind,readonly",
+    "source=${localEnv:HOME}/Library/Application Support/claude-bus/token,target=/run/claude-bus/token,type=bind,readonly"
+  ],
+  // Needed only for engines other than Docker Desktop (Linux Docker, Colima, Podman).
+  "runArgs": ["--add-host=host.docker.internal:host-gateway"],
+  // Installs the linux/arm64 or linux/amd64 binary and runs `claude-bus install-hooks --user`.
+  // If you already have a postCreateCommand, chain it: "your-cmd && bash /opt/claude-bus/install.sh"
+  "postCreateCommand": "bash /opt/claude-bus/install.sh"
+}

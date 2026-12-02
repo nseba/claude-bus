@@ -1,0 +1,37 @@
+# CLAUDE.md snippet
+
+Paste the block below into your user-level `~/.claude/CLAUDE.md` or into a
+project's `CLAUDE.md`. Edit the project name and the heavy commands to match
+the project.
+
+---
+
+```markdown
+## claude-bus (coordination with other Claude sessions)
+
+Other Claude Code sessions on this machine, on the host and in devcontainers,
+share a coordination bus. At session start a `claude-bus` digest shows your
+session id, the live peers, unread messages, lease holders and owner notes.
+
+- **Heavy commands go through the `heavy` lease.** Wrap full builds, test suites
+  and docker image builds:
+  `claude-bus run --lease heavy -- make test`.
+  It waits for a free slot, renews the lease while the command runs and
+  releases it on exit. If the bus is down the command runs anyway.
+- **Check owners before large edits.** Run `claude-bus note list proj:<project>/owner/`
+  or call `bus_note_list`. If someone else owns the area, coordinate on the
+  project channel first.
+- **Claim an area with a note that expires.** For example:
+  `claude-bus note set --ttl 2h --if-version 0 proj:<project>/owner/<path> "<what you are doing>"`.
+  Delete the note when you finish (`claude-bus note del <key>`).
+- **Record decisions** that other sessions should respect under
+  `proj:<project>/decision/<topic>`.
+- **Announce significant work.** When you start or finish a significant task,
+  post one line: `claude-bus post proj:<project> "starting: migrate auth to OIDC"`.
+- **Address a session directly.** Mention its label as `@<label>`, or post with
+  `--kind request` when you need someone to act.
+- **Don't sleep or poll while blocked on another session.** Call `bus_wait`
+  (MCP), or run `claude-bus read` after a `claude-bus tail` elsewhere.
+- **MCP tools:** pass `session=<your id>`. The id is in the SessionStart context
+  and in `$CLAUDE_CODE_SESSION_ID`.
+```

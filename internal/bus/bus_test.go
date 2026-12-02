@@ -264,7 +264,7 @@ func TestPresenceExpiry(t *testing.T) {
 	defer close(stopHB)
 	var sawExpired, sawRelease bool
 	deadline := time.Now().Add(2 * time.Second)
-	for time.Now().Before(deadline) && !(sawExpired && sawRelease) {
+	for time.Now().Before(deadline) && (!sawExpired || !sawRelease) {
 		msgs, _ := s.Wait(ctx, ReadRequest{Session: "B"}, 200*time.Millisecond)
 		for _, m := range msgs {
 			if contains(m.Body, "expired") && !isLeaseEvent(m) {

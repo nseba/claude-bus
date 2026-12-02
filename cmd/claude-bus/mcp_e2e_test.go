@@ -156,3 +156,35 @@ func TestAuthMCP(t *testing.T) {
 		t.Fatal("SDK client connected without token")
 	}
 }
+
+// Containers reach the daemon as host.docker.internal; some engines deliver
+// that on loopback. That must not trip DNS-rebinding protection.
+func TestMCPForeignHostHeaderOnLoopback(t *testing.T) {
+	e := startBus(t)
+	req, _ := http.NewRequest("POST", e.srv.URL+"/mcp", strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"x","version":"0"}}}`))
+	req.Host = "host.docker.internal:7777"
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Accept", "application/json, text/event-stream")
+	req.Header.Set("Authorization", "Bearer "+testToken)
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != 200 {
+		t.Fatalf("got %d", resp.StatusCode)
+	}
+	// A browser cross-origin request is refused.
+	req2, _ := http.NewRequest("POST", e.srv.URL+"/mcp", strings.NewReader(`{}`))
+	req2.Header.Set("Authorization", "Bearer "+testToken)
+	req2.Header.Set("Sec-Fetch-Site", "cross-site")
+	req2.Header.Set("Origin", "https://evil.example")
+	resp2, err := http.DefaultClient.Do(req2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp2.Body.Close()
+	if resp2.StatusCode != 403 {
+		t.Fatalf("cross-origin: got %d", resp2.StatusCode)
+	}
+}
