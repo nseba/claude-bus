@@ -342,6 +342,7 @@ type Message struct {
 	Seq       int64           `json:"seq"`
 	Channel   string          `json:"channel"`
 	SessionID string          `json:"session_id"`
+	From      string          `json:"from,omitempty"` // sender label, filled on read
 	Kind      string          `json:"kind"`
 	Body      string          `json:"body"`
 	Meta      json.RawMessage `json:"meta,omitempty"`

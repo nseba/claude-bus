@@ -534,6 +534,18 @@ func (s *Service) readLocked(ctx context.Context, r ReadRequest) ([]store.Messag
 		}
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Seq < out[j].Seq })
+	labels := map[string]string{}
+	for i := range out {
+		id := out[i].SessionID
+		if _, ok := labels[id]; !ok {
+			if id == SystemSession {
+				labels[id] = SystemSession
+			} else {
+				labels[id] = s.who(ctx, id)
+			}
+		}
+		out[i].From = labels[id]
+	}
 	return out, nil
 }
 
