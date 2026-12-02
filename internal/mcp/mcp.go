@@ -36,12 +36,9 @@ const (
 // rejected by CrossOriginProtection.
 func Handler(svc *bus.Service) http.Handler {
 	srv := NewServer(svc)
-	return sdk.NewStreamableHTTPHandler(func(*http.Request) *sdk.Server { return srv },
-		&sdk.StreamableHTTPOptions{
-			Stateless: true, JSONResponse: true,
-			DisableLocalhostProtection: true,
-			CrossOriginProtection:      http.NewCrossOriginProtection(),
-		})
+	h := sdk.NewStreamableHTTPHandler(func(*http.Request) *sdk.Server { return srv },
+		&sdk.StreamableHTTPOptions{Stateless: true, JSONResponse: true, DisableLocalhostProtection: true})
+	return http.NewCrossOriginProtection().Handler(h)
 }
 
 type tools struct{ svc *bus.Service }
