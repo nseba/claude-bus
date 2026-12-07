@@ -70,6 +70,7 @@ func (s *Server) Register(mux *http.ServeMux) {
 	mux.HandleFunc("POST /v1/digest", s.digest)
 	mux.HandleFunc("GET /v1/overview", s.overview)
 	mux.HandleFunc("GET /v1/events", s.events)
+	s.registerContinuity(mux)
 }
 
 func writeJSON(w http.ResponseWriter, code int, v any) {
@@ -385,6 +386,8 @@ type Digest struct {
 	Unread    int                  `json:"unread"`
 	Resources []bus.ResourceStatus `json:"resources"`
 	Notes     []store.Note         `json:"notes"`
+	// Continuities are the open work queues the session is in or could join.
+	Continuities []bus.ContinuityMine `json:"continuities"`
 }
 
 func (s *Server) digest(w http.ResponseWriter, r *http.Request) {
@@ -418,7 +421,7 @@ func (s *Server) digest(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
-	msgs, err := s.svc.Read(ctx, bus.ReadRequest{Session: req.Session, Channels: chs, Limit: 500, SkipLeaseEvents: true, SkipPresenceEvents: true})
+	msgs, err := s.svc.Read(ctx, bus.ReadRequest{Session: req.Session, Channels: chs, Limit: 500, SkipLeaseEvents: true, SkipPresenceEvents: true, SkipContinuityProgress: true})
 	if err != nil {
 		writeErr(w, err)
 		return
@@ -433,6 +436,10 @@ func (s *Server) digest(w http.ResponseWriter, r *http.Request) {
 	}
 	d.Messages = msgs
 	if d.Resources, err = s.svc.Status(ctx, ""); err != nil {
+		writeErr(w, err)
+		return
+	}
+	if d.Continuities, err = s.svc.ContinuityMineFor(ctx, req.Session); err != nil {
 		writeErr(w, err)
 		return
 	}

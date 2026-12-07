@@ -29,7 +29,7 @@ Durations are given in seconds (`ttl_seconds`, `wait_seconds`,
 |---|---|---|
 | `POST /v1/messages` | `{channel, session, body, kind?, meta?, reply_to?}` | Message, including its `seq` |
 | `GET /v1/messages?channel=&channel=&limit=&session=` | | `{messages}`: the last `limit` messages (default 20), oldest first. Cursors are not touched. |
-| `POST /v1/read` | `{session, channels?, peek?, limit?, include_own?, attention?, skip_lease_events?, skip_presence_events?}` | `{messages}`. Advances the session's cursors unless `peek` is set. |
+| `POST /v1/read` | `{session, channels?, peek?, limit?, include_own?, attention?, skip_lease_events?, skip_presence_events?, skip_continuity_progress?}` | `{messages}`. Advances the session's cursors unless `peek` is set. |
 | `POST /v1/wait` | the `read` body plus `timeout_seconds` (default 30, max 600) | `{messages, timed_out}` |
 
 How reads behave:
@@ -81,10 +81,72 @@ Keys look like `<channel>/<path>`. `if_version` controls the write:
 
 A note whose TTL has expired counts as absent, so its version is 0.
 
+## Continuity
+
+A continuity is a work queue. `ContinuityView` is
+`{id, channel, title, goal, status, status_note, rev, counts, items, members, log?}`:
+
+- `status`: `active`, `paused`, `done` or `cancelled`. It becomes `done` on its
+  own when every item is done or skipped, and `active` again when work is
+  added.
+- `counts`: `{total, pending, ready, in_progress, done, failed, blocked, skipped}`;
+  `ready` is the part of `pending` whose dependencies are met.
+- `items[]`: `{id, pos, title, detail, status, deps, assignee, owner, owner_label,
+  progress, pct, result, attempts, started_at, finished_at, progress_at, ready, wave}`.
+  `owner` holds the item while it is `in_progress` and is otherwise the last
+  session that worked on it. `wave` is the item's depth in the dependency
+  graph, starting at 0.
+- `members[]`: `{session, label, hold, joined_at, left_at?, live}`.
+- `rev` grows with every change.
+
+| Method and path | Body / query | Result |
+|---|---|---|
+| `GET /v1/continuities?channel=&all=1` | | `{continuities}`; open ones unless `all` |
+| `POST /v1/continuities` | `{title, session, id?, channel?, goal?, items?, no_join?}` | ContinuityView. `items[]` is `{id?, title, detail?, deps?, assignee?}`. `409` if the id exists. |
+| `GET /v1/continuities/{id}?log=100` | | ContinuityView with the last `log` entries |
+| `DELETE /v1/continuities/{id}?session=` | | `204` |
+| `POST /v1/continuities/{id}/status` | `{session, status, note?}` | ContinuityView. `status` is `active`, `paused` or `cancelled`. |
+| `POST /v1/continuities/{id}/join` | `{session, no_hold?}` | ContinuityView. Also adds the session to the continuity's channel. |
+| `POST /v1/continuities/{id}/leave` | `{session}` | `204`. The session's items go back to the queue. |
+| `POST /v1/continuities/{id}/next` | `{session, item?, wait_seconds?, no_hold?}` | `{status, item?, inputs?, log?, hint?, continuity, title, goal, counts, others?}` |
+| `POST /v1/continuities/{id}/items` | `{session, items}` | `{items}` |
+| `PATCH /v1/continuities/{id}/items/{item}` | `{session, title?, detail?, deps?, assignee?, status?}` | Item. `status` may be set to `pending`, `skipped` or `blocked`. |
+| `DELETE /v1/continuities/{id}/items/{item}?session=` | | `204`; `409` while the item is in progress |
+| `GET /v1/continuities/{id}/items/{item}/log?limit=` | | `{log}` |
+| `POST /v1/continuities/{id}/items/{item}/progress` | `{session, text, pct?}` | Item |
+| `POST /v1/continuities/{id}/items/{item}/finish` | `{session, outcome, text?}` | `{item, counts}`. `outcome` is `done`, `failed`, `blocked`, `released` or `skipped`. |
+| `GET /v1/continuity/mine?session=` | | `{continuities}` as that session sees them: `{id, title, channel, status, rev, member, hold, counts, held, interrupted, ready, working, token}` |
+
+`next` answers with one of these `status` values:
+
+- `claimed`: `item` is now held by the session. `inputs` carries the results
+  of the items it depends on, and `log` its history if it was worked on before.
+- `resumed`: the session already held `item`.
+- `waiting`: nothing is ready for the session, but other work is in progress
+  or ready for others. With `wait_seconds` (max 600) the call blocks until
+  that changes.
+- `stalled`: what remains is blocked, failed, or waits on such items.
+- `done`, `paused`, `cancelled`.
+
+Rules the server enforces:
+
+- A session holds at most one item per continuity through `next`.
+- Progress and finish need the holder. Another session gets `409`; a session
+  id starting with `human:` may act on any item.
+- Progress on a pending item claims it, so a session whose item was requeued
+  can carry on if nobody else took it.
+- An assignee is a session id or label (with or without `@`), or `proj:<name>`.
+- Dependencies must exist and must not form a cycle (`400`).
+- Every change appends to the continuity's log and posts an event to its
+  channel with `meta.event = "continuity.*"`, `meta.continuity` and, for item
+  events, `meta.item`. Events a session must notice (an item ready for its
+  assignee, pause, resume, cancel, a failure, completion) carry `meta.to`.
+
 ## Digest
 
 `POST /v1/digest` with `{session, channels?, max_messages?, note_prefixes?}`
-returns `{self, peers, messages, unread, resources, notes}` in one round trip.
+returns `{self, peers, messages, unread, resources, notes, continuities}` in one
+round trip (`continuities` is what `GET /v1/continuity/mine` returns).
 Its unread messages are marked as read. The SessionStart hook uses it.
 
 ## Dashboard endpoints
@@ -97,6 +159,8 @@ Its unread messages are marked as read. The SessionStart hook uses it.
   (the ids of its live sessions).
 - `resources`: lease holders and queues.
 - `notes`: all live notes.
+- `continuities`: every open continuity, and those closed within `history`
+  (at least 24h), as ContinuityViews without their logs.
 - `recent`: the last 200 messages across all channels, with `from` labels.
 - `last_seq`.
 
@@ -123,6 +187,14 @@ JSON. The tools are:
 | `bus_note_get` | `key` |
 | `bus_note_set` | `key, value, if_version?, ttl_seconds?, session?` |
 | `bus_note_list` | `prefix` |
+| `bus_continuity_list` | `channel?, all?` |
+| `bus_continuity_show` | `continuity` |
+| `bus_continuity_create` | `title, items, id?, goal?, channel?, session?` |
+| `bus_continuity_add` | `continuity, items, session?` |
+| `bus_continuity_next` | `continuity, item?, wait_seconds?, session?` |
+| `bus_continuity_progress` | `continuity, item, text, pct?, session?` |
+| `bus_continuity_finish` | `continuity, item, outcome, text?, session?` |
+| `bus_continuity_set_status` | `continuity, status, note?, session?` |
 
 The server finds the calling session in this order:
 

@@ -243,6 +243,21 @@ func (s *Service) Register(ctx context.Context, r RegisterRequest) (store.Sessio
 	}, now); err != nil {
 		return store.Session{}, err
 	}
+	// Keep the channels of continuities the session works on, so a
+	// re-registration (resume, daemon restart) doesn't cut it off from them.
+	if ms, err := s.st.Memberships(ctx, r.ID); err == nil {
+		have := map[string]bool{}
+		for _, c := range r.Channels {
+			have[c] = true
+		}
+		for _, m := range ms {
+			if c, err := s.st.GetContinuity(ctx, m.Continuity); err == nil && !have[c.Channel] &&
+				(c.Status == store.ContinuityActive || c.Status == store.ContinuityPaused) {
+				have[c.Channel] = true
+				r.Channels = append(r.Channels, c.Channel)
+			}
+		}
+	}
 	if err := s.st.SetSessionChannels(ctx, r.ID, r.Channels, now); err != nil {
 		return store.Session{}, err
 	}
@@ -444,6 +459,10 @@ type ReadRequest struct {
 	SkipLeaseEvents bool `json:"skip_lease_events,omitempty"`
 	// SkipPresenceEvents drops session joined/left/expired events (cursor still advances).
 	SkipPresenceEvents bool `json:"skip_presence_events,omitempty"`
+	// SkipContinuityProgress drops continuity progress, claim and membership
+	// chatter, keeping results, failures, plan changes and anything addressed
+	// to the reader (cursor still advances).
+	SkipContinuityProgress bool `json:"skip_continuity_progress,omitempty"`
 }
 
 const attnSuffix = "#attn"
@@ -487,7 +506,7 @@ func (s *Service) readLocked(ctx context.Context, r ReadRequest) ([]store.Messag
 		return nil, err
 	}
 	var me store.Session
-	if r.Attention || !r.IncludeOwn {
+	if r.Attention || !r.IncludeOwn || r.SkipContinuityProgress {
 		me, _ = s.st.GetSession(ctx, r.Session)
 		if me.ID == "" {
 			me.ID = r.Session
@@ -527,6 +546,9 @@ func (s *Service) readLocked(ctx context.Context, r ReadRequest) ([]store.Messag
 				continue
 			}
 			attn := !own && NeedsAttention(m, me)
+			if r.SkipContinuityProgress && !attn && m.Kind == "event" && isContinuityChatter(m) {
+				continue
+			}
 			if r.Attention && !attn {
 				continue
 			}
@@ -601,6 +623,18 @@ func isPresenceEvent(m store.Message) bool {
 	}
 	_ = json.Unmarshal(m.Meta, &meta)
 	return strings.HasPrefix(meta.Event, "session.")
+}
+
+func isContinuityChatter(m store.Message) bool {
+	var meta struct {
+		Event string `json:"event"`
+	}
+	_ = json.Unmarshal(m.Meta, &meta)
+	switch meta.Event {
+	case "continuity.item.progress", "continuity.item.claimed", "continuity.joined", "continuity.left":
+		return true
+	}
+	return false
 }
 
 func isLeaseEvent(m store.Message) bool {

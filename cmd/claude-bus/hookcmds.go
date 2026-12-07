@@ -297,14 +297,20 @@ nothing runs twice. --uninstall removes the plugin again.`,
 			if uninstall {
 				return run("plugin", "uninstall", pluginID, "--scope", scope)
 			}
-			if err := run("plugin", "marketplace", "add", source, "--scope", scope); err != nil {
-				// Already added: refresh it instead.
-				if err2 := run("plugin", "marketplace", "update", "session-bus"); err2 != nil {
-					return err
-				}
+			addErr := run("plugin", "marketplace", "add", source, "--scope", scope)
+			// Refresh the catalog either way: an already added marketplace is
+			// not re-read by "add", and a stale one hides new plugin versions.
+			if err := run("plugin", "marketplace", "update", "session-bus"); err != nil && addErr != nil {
+				return addErr
 			}
 			if err := run("plugin", "install", pluginID, "--scope", scope); err != nil {
 				return err
+			}
+			// "install" keeps an existing installation as it is; bring it to
+			// the catalog's version. Fails harmlessly when nothing is installed
+			// at this scope under an older CLI.
+			if err := run("plugin", "update", pluginID, "--scope", scope); err != nil {
+				fmt.Fprintf(os.Stderr, "plugin update skipped: %v\n", err)
 			}
 			if keepLegacy {
 				return nil

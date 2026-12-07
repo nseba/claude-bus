@@ -114,7 +114,7 @@ func Open(path string) (*Store, error) {
 	}
 	db.SetMaxOpenConns(1)
 	db.SetConnMaxLifetime(0)
-	if _, err := db.Exec(schema); err != nil {
+	if _, err := db.Exec(schema + continuitySchema); err != nil {
 		db.Close()
 		return nil, fmt.Errorf("migrate: %w", err)
 	}

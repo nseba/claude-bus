@@ -106,6 +106,60 @@ type noteListIn struct {
 	Prefix string `json:"prefix" jsonschema:"e.g. proj:x/owner/"`
 }
 
+type contListIn struct {
+	Channel string `json:"channel,omitempty" jsonschema:"only continuities on this channel"`
+	All     bool   `json:"all,omitempty" jsonschema:"include done and cancelled ones"`
+}
+
+type contShowIn struct {
+	Continuity string `json:"continuity" jsonschema:"continuity id"`
+}
+
+type contCreateIn struct {
+	sess
+	ID      string         `json:"id,omitempty" jsonschema:"short lowercase id; derived from the title when omitted"`
+	Title   string         `json:"title"`
+	Goal    string         `json:"goal,omitempty" jsonschema:"what the whole run must achieve"`
+	Channel string         `json:"channel,omitempty" jsonschema:"default: your project channel"`
+	Items   []bus.ItemSpec `json:"items" jsonschema:"the plan: items with id, title, detail, deps (ids they wait for) and optional assignee (label, session id or proj:<name>)"`
+}
+
+type contAddIn struct {
+	sess
+	Continuity string         `json:"continuity"`
+	Items      []bus.ItemSpec `json:"items"`
+}
+
+type contNextIn struct {
+	sess
+	Continuity  string  `json:"continuity"`
+	Item        string  `json:"item,omitempty" jsonschema:"claim this item instead of the next in line"`
+	WaitSeconds float64 `json:"wait_seconds,omitempty" jsonschema:"wait this long for an item to become ready (max 300)"`
+}
+
+type contProgressIn struct {
+	sess
+	Continuity string `json:"continuity"`
+	Item       string `json:"item"`
+	Text       string `json:"text" jsonschema:"what was done and what comes next"`
+	Pct        int    `json:"pct,omitempty" jsonschema:"rough completion of the item, 1-100"`
+}
+
+type contFinishIn struct {
+	sess
+	Continuity string `json:"continuity"`
+	Item       string `json:"item"`
+	Outcome    string `json:"outcome" jsonschema:"done, failed, blocked (needs the user), released (back to the queue with a checkpoint) or skipped"`
+	Text       string `json:"text,omitempty" jsonschema:"the result others can build on, the reason, or the checkpoint note"`
+}
+
+type contStatusIn struct {
+	sess
+	Continuity string `json:"continuity"`
+	Status     string `json:"status" jsonschema:"paused, active (resume) or cancelled"`
+	Note       string `json:"note,omitempty"`
+}
+
 // NewServer builds the MCP server with all bus tools.
 func NewServer(svc *bus.Service) *sdk.Server {
 	s := sdk.NewServer(&sdk.Implementation{Name: "claude-bus", Version: Version}, &sdk.ServerOptions{
@@ -123,6 +177,14 @@ func NewServer(svc *bus.Service) *sdk.Server {
 	sdk.AddTool(s, &sdk.Tool{Name: "bus_note_get", Description: "Get a shared note.", Annotations: ro}, t.noteGet)
 	sdk.AddTool(s, &sdk.Tool{Name: "bus_note_set", Description: "Set a shared note with optimistic concurrency (if_version)."}, t.noteSet)
 	sdk.AddTool(s, &sdk.Tool{Name: "bus_note_list", Description: "List shared notes under a key prefix.", Annotations: ro}, t.noteList)
+	sdk.AddTool(s, &sdk.Tool{Name: "bus_continuity_list", Description: "List continuities (shared, resumable work queues).", Annotations: ro}, t.contList)
+	sdk.AddTool(s, &sdk.Tool{Name: "bus_continuity_show", Description: "Show a continuity's queue: items by wave, owners, progress and members.", Annotations: ro}, t.contShow)
+	sdk.AddTool(s, &sdk.Tool{Name: "bus_continuity_create", Description: "Create a continuity from a plan and join it."}, t.contCreate)
+	sdk.AddTool(s, &sdk.Tool{Name: "bus_continuity_add", Description: "Add items to a continuity's queue (work discovered along the way)."}, t.contAdd)
+	sdk.AddTool(s, &sdk.Tool{Name: "bus_continuity_next", Description: "Claim the next ready item of a continuity, or get back the one you already hold."}, t.contNext)
+	sdk.AddTool(s, &sdk.Tool{Name: "bus_continuity_progress", Description: "Record progress on the continuity item you hold."}, t.contProgress)
+	sdk.AddTool(s, &sdk.Tool{Name: "bus_continuity_finish", Description: "Close your work on a continuity item: done, failed, blocked, released or skipped."}, t.contFinish)
+	sdk.AddTool(s, &sdk.Tool{Name: "bus_continuity_set_status", Description: "Pause, resume or cancel a continuity."}, t.contStatus)
 	return s
 }
 
@@ -263,7 +325,7 @@ func (t *tools) wait(ctx context.Context, req *sdk.CallToolRequest, in waitIn) (
 	if to > 600 {
 		to = 600
 	}
-	ms, err := t.svc.Wait(ctx, bus.ReadRequest{Session: id, Channels: in.Channels, SkipLeaseEvents: true, SkipPresenceEvents: true}, time.Duration(to*float64(time.Second)))
+	ms, err := t.svc.Wait(ctx, bus.ReadRequest{Session: id, Channels: in.Channels, SkipLeaseEvents: true, SkipPresenceEvents: true, SkipContinuityProgress: true}, time.Duration(to*float64(time.Second)))
 	if err != nil {
 		return toolErr(err)
 	}
@@ -390,4 +452,198 @@ func (t *tools) noteList(ctx context.Context, _ *sdk.CallToolRequest, in noteLis
 		fmt.Fprintf(&b, "%s v%d (%s): %s\n", n.Key, n.Version, bus.ShortID(n.UpdatedBy), v)
 	}
 	return text(strings.TrimRight(b.String(), "\n")), nil, nil
+}
+
+// ---------- continuity ----------
+
+func itemGlyph(it store.ContinuityItem) string {
+	switch it.Status {
+	case store.ItemDone:
+		return "done"
+	case store.ItemInProgress:
+		return "in progress"
+	case store.ItemPending:
+		if it.Ready {
+			return "ready"
+		}
+		return "waiting"
+	}
+	return it.Status
+}
+
+func formatContinuity(v bus.ContinuityView) string {
+	var b strings.Builder
+	fmt.Fprintf(&b, "%s [%s] on %s: %s\n%s\n", v.ID, v.Status, v.Channel, v.Title, v.Counts)
+	if v.Goal != "" {
+		fmt.Fprintf(&b, "goal: %s\n", v.Goal)
+	}
+	for _, it := range v.Items {
+		fmt.Fprintf(&b, "- %s (wave %d, %s) %s", it.ID, it.Wave+1, itemGlyph(it), it.Title)
+		if len(it.Deps) > 0 {
+			fmt.Fprintf(&b, " | after %s", strings.Join(it.Deps, ","))
+		}
+		if it.Assignee != "" {
+			fmt.Fprintf(&b, " | for %s", it.Assignee)
+		}
+		if it.OwnerLabel != "" {
+			fmt.Fprintf(&b, " | %s", it.OwnerLabel)
+		}
+		if it.Status == store.ItemInProgress || it.Status == store.ItemPending {
+			if it.Progress != "" {
+				fmt.Fprintf(&b, " | progress: %s", oneLine(it.Progress, 160))
+			}
+		} else if it.Result != "" {
+			fmt.Fprintf(&b, " | result: %s", oneLine(it.Result, 160))
+		}
+		b.WriteString("\n")
+	}
+	var ms []string
+	for _, m := range v.Members {
+		if m.LeftAt == nil {
+			state := "live"
+			if !m.Live {
+				state = "away"
+			}
+			ms = append(ms, m.Label+" ("+state+")")
+		}
+	}
+	if len(ms) > 0 {
+		fmt.Fprintf(&b, "members: %s", strings.Join(ms, ", "))
+	}
+	return strings.TrimRight(b.String(), "\n")
+}
+
+func oneLine(s string, max int) string {
+	s = strings.Join(strings.Fields(s), " ")
+	if r := []rune(s); len(r) > max {
+		return string(r[:max-1]) + "…"
+	}
+	return s
+}
+
+func (t *tools) contList(ctx context.Context, _ *sdk.CallToolRequest, in contListIn) (*sdk.CallToolResult, any, error) {
+	vs, err := t.svc.ContinuityList(ctx, in.Channel, in.All)
+	if err != nil {
+		return toolErr(err)
+	}
+	if len(vs) == 0 {
+		return text("no continuities"), nil, nil
+	}
+	var b strings.Builder
+	for _, v := range vs {
+		fmt.Fprintf(&b, "%s [%s] on %s: %s — %s\n", v.ID, v.Status, v.Channel, v.Title, v.Counts)
+	}
+	return text(strings.TrimRight(b.String(), "\n")), nil, nil
+}
+
+func (t *tools) contShow(ctx context.Context, _ *sdk.CallToolRequest, in contShowIn) (*sdk.CallToolResult, any, error) {
+	v, err := t.svc.ContinuityGet(ctx, in.Continuity, 0)
+	if err != nil {
+		return toolErr(err)
+	}
+	return text(formatContinuity(v)), nil, nil
+}
+
+func (t *tools) contCreate(ctx context.Context, req *sdk.CallToolRequest, in contCreateIn) (*sdk.CallToolResult, any, error) {
+	id, err := t.resolveSession(ctx, req, in.Session)
+	if err != nil {
+		return toolErr(err)
+	}
+	v, err := t.svc.ContinuityCreate(ctx, bus.ContinuityCreateRequest{ID: in.ID, Channel: in.Channel, Title: in.Title, Goal: in.Goal, Session: id, Items: in.Items})
+	if err != nil {
+		return toolErr(err)
+	}
+	return text("created\n" + formatContinuity(v)), nil, nil
+}
+
+func (t *tools) contAdd(ctx context.Context, req *sdk.CallToolRequest, in contAddIn) (*sdk.CallToolResult, any, error) {
+	id, err := t.resolveSession(ctx, req, in.Session)
+	if err != nil {
+		return toolErr(err)
+	}
+	items, err := t.svc.ContinuityAdd(ctx, in.Continuity, id, in.Items)
+	if err != nil {
+		return toolErr(err)
+	}
+	var b strings.Builder
+	for _, it := range items {
+		fmt.Fprintf(&b, "added %s %q (%s)\n", it.ID, it.Title, itemGlyph(it))
+	}
+	return text(strings.TrimRight(b.String(), "\n")), nil, nil
+}
+
+func (t *tools) contNext(ctx context.Context, req *sdk.CallToolRequest, in contNextIn) (*sdk.CallToolResult, any, error) {
+	id, err := t.resolveSession(ctx, req, in.Session)
+	if err != nil {
+		return toolErr(err)
+	}
+	if in.WaitSeconds > 300 {
+		in.WaitSeconds = 300
+	}
+	r, err := t.svc.ContinuityNext(ctx, in.Continuity, bus.NextRequest{Session: id, Item: in.Item, WaitSeconds: in.WaitSeconds})
+	if err != nil {
+		return toolErr(err)
+	}
+	var b strings.Builder
+	if r.Item == nil {
+		fmt.Fprintf(&b, "%s: %s\n%s", r.Status, r.Counts, r.Hint)
+		for _, o := range r.Others {
+			fmt.Fprintf(&b, "\nin progress: %s %q by %s", o.ID, o.Title, o.OwnerLabel)
+		}
+		return text(b.String()), nil, nil
+	}
+	fmt.Fprintf(&b, "%s: item %s %q of continuity %s (%s)\n", r.Status, r.Item.ID, r.Item.Title, r.ID, r.Counts)
+	if r.Goal != "" {
+		fmt.Fprintf(&b, "goal of the run: %s\n", r.Goal)
+	}
+	if r.Item.Detail != "" {
+		fmt.Fprintf(&b, "detail: %s\n", r.Item.Detail)
+	}
+	for _, d := range r.Inputs {
+		fmt.Fprintf(&b, "depends on %s %q (%s by %s): %s\n", d.ID, d.Title, d.Status, d.By, d.Result)
+	}
+	if r.Item.Progress != "" {
+		fmt.Fprintf(&b, "last recorded progress: %s\n", r.Item.Progress)
+	}
+	for _, l := range r.Log {
+		fmt.Fprintf(&b, "history %s %s %s: %s\n", l.At.Local().Format("01-02 15:04"), l.Label, l.Kind, oneLine(l.Text, 300))
+	}
+	b.WriteString("Report with bus_continuity_progress; close with bus_continuity_finish.")
+	return text(b.String()), nil, nil
+}
+
+func (t *tools) contProgress(ctx context.Context, req *sdk.CallToolRequest, in contProgressIn) (*sdk.CallToolResult, any, error) {
+	id, err := t.resolveSession(ctx, req, in.Session)
+	if err != nil {
+		return toolErr(err)
+	}
+	it, err := t.svc.ContinuityProgress(ctx, in.Continuity, in.Item, id, in.Text, in.Pct)
+	if err != nil {
+		return toolErr(err)
+	}
+	return text("progress recorded on " + it.ID), nil, nil
+}
+
+func (t *tools) contFinish(ctx context.Context, req *sdk.CallToolRequest, in contFinishIn) (*sdk.CallToolResult, any, error) {
+	id, err := t.resolveSession(ctx, req, in.Session)
+	if err != nil {
+		return toolErr(err)
+	}
+	it, counts, err := t.svc.ContinuityFinish(ctx, in.Continuity, in.Item, id, in.Outcome, in.Text)
+	if err != nil {
+		return toolErr(err)
+	}
+	return text(fmt.Sprintf("%s is %s — %s", it.ID, it.Status, counts)), nil, nil
+}
+
+func (t *tools) contStatus(ctx context.Context, req *sdk.CallToolRequest, in contStatusIn) (*sdk.CallToolResult, any, error) {
+	id, err := t.resolveSession(ctx, req, in.Session)
+	if err != nil {
+		return toolErr(err)
+	}
+	v, err := t.svc.ContinuitySetStatus(ctx, in.Continuity, id, in.Status, in.Note)
+	if err != nil {
+		return toolErr(err)
+	}
+	return text(fmt.Sprintf("%s is %s — %s", v.ID, v.Status, v.Counts)), nil, nil
 }

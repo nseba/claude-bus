@@ -261,3 +261,130 @@ func (c *Client) Digest(ctx context.Context, r api.DigestRequest) (api.Digest, e
 	err := c.Do(ctx, http.MethodPost, "/v1/digest", r, &d)
 	return d, err
 }
+
+// ---------- continuity ----------
+
+func contPath(id string, rest ...string) string {
+	p := "/v1/continuities/" + url.PathEscape(id)
+	for _, r := range rest {
+		p += "/" + r
+	}
+	return p
+}
+
+// ContinuityList lists continuities (open ones unless all).
+func (c *Client) ContinuityList(ctx context.Context, channel string, all bool) ([]bus.ContinuityView, error) {
+	q := url.Values{}
+	if channel != "" {
+		q.Set("channel", channel)
+	}
+	if all {
+		q.Set("all", "1")
+	}
+	var out struct {
+		Continuities []bus.ContinuityView `json:"continuities"`
+	}
+	err := c.Do(ctx, http.MethodGet, "/v1/continuities?"+q.Encode(), nil, &out)
+	return out.Continuities, err
+}
+
+// ContinuityCreate creates a continuity from a plan.
+func (c *Client) ContinuityCreate(ctx context.Context, r bus.ContinuityCreateRequest) (bus.ContinuityView, error) {
+	var v bus.ContinuityView
+	err := c.Do(ctx, http.MethodPost, "/v1/continuities", r, &v)
+	return v, err
+}
+
+// ContinuityGet returns a continuity with its queue and the last logLimit log entries.
+func (c *Client) ContinuityGet(ctx context.Context, id string, logLimit int) (bus.ContinuityView, error) {
+	var v bus.ContinuityView
+	err := c.Do(ctx, http.MethodGet, contPath(id)+"?log="+strconv.Itoa(logLimit), nil, &v)
+	return v, err
+}
+
+// ContinuityDelete removes a continuity.
+func (c *Client) ContinuityDelete(ctx context.Context, id, session string) error {
+	return c.Do(ctx, http.MethodDelete, contPath(id)+"?session="+url.QueryEscape(session), nil, nil)
+}
+
+// ContinuitySetStatus pauses, resumes or cancels a continuity.
+func (c *Client) ContinuitySetStatus(ctx context.Context, id, session, status, note string) (bus.ContinuityView, error) {
+	var v bus.ContinuityView
+	err := c.Do(ctx, http.MethodPost, contPath(id, "status"), api.ContinuityStatusRequest{Session: session, Status: status, Note: note}, &v)
+	return v, err
+}
+
+// ContinuityJoin makes the session a member.
+func (c *Client) ContinuityJoin(ctx context.Context, id, session string, noHold bool) (bus.ContinuityView, error) {
+	var v bus.ContinuityView
+	err := c.Do(ctx, http.MethodPost, contPath(id, "join"), api.ContinuityJoinRequest{Session: session, NoHold: noHold}, &v)
+	return v, err
+}
+
+// ContinuityLeave ends the session's membership.
+func (c *Client) ContinuityLeave(ctx context.Context, id, session string) error {
+	return c.Do(ctx, http.MethodPost, contPath(id, "leave"), api.ContinuityJoinRequest{Session: session}, nil)
+}
+
+// ContinuityNext claims the next item.
+func (c *Client) ContinuityNext(ctx context.Context, id string, r bus.NextRequest) (bus.NextResponse, error) {
+	var out bus.NextResponse
+	err := c.Do(ctx, http.MethodPost, contPath(id, "next"), r, &out)
+	return out, err
+}
+
+// ContinuityAdd appends items.
+func (c *Client) ContinuityAdd(ctx context.Context, id, session string, items []bus.ItemSpec) ([]store.ContinuityItem, error) {
+	var out struct {
+		Items []store.ContinuityItem `json:"items"`
+	}
+	err := c.Do(ctx, http.MethodPost, contPath(id, "items"), api.ContinuityAddRequest{Session: session, Items: items}, &out)
+	return out.Items, err
+}
+
+// ContinuityEdit changes an item.
+func (c *Client) ContinuityEdit(ctx context.Context, id, item string, p bus.ItemPatch) (store.ContinuityItem, error) {
+	var out store.ContinuityItem
+	err := c.Do(ctx, http.MethodPatch, contPath(id, "items", url.PathEscape(item)), p, &out)
+	return out, err
+}
+
+// ContinuityRemove deletes an item.
+func (c *Client) ContinuityRemove(ctx context.Context, id, item, session string) error {
+	return c.Do(ctx, http.MethodDelete, contPath(id, "items", url.PathEscape(item))+"?session="+url.QueryEscape(session), nil, nil)
+}
+
+// ContinuityItemLog returns an item's history.
+func (c *Client) ContinuityItemLog(ctx context.Context, id, item string, limit int) ([]store.ContinuityLog, error) {
+	var out struct {
+		Log []store.ContinuityLog `json:"log"`
+	}
+	err := c.Do(ctx, http.MethodGet, contPath(id, "items", url.PathEscape(item), "log")+"?limit="+strconv.Itoa(limit), nil, &out)
+	return out.Log, err
+}
+
+// ContinuityProgress reports progress on an item.
+func (c *Client) ContinuityProgress(ctx context.Context, id, item, session, text string, pct int) (store.ContinuityItem, error) {
+	var out store.ContinuityItem
+	err := c.Do(ctx, http.MethodPost, contPath(id, "items", url.PathEscape(item), "progress"), api.ContinuityProgressRequest{Session: session, Text: text, Pct: pct}, &out)
+	return out, err
+}
+
+// ContinuityFinish closes work on an item with an outcome.
+func (c *Client) ContinuityFinish(ctx context.Context, id, item, session, outcome, text string) (store.ContinuityItem, bus.ContinuityCounts, error) {
+	var out struct {
+		Item   store.ContinuityItem `json:"item"`
+		Counts bus.ContinuityCounts `json:"counts"`
+	}
+	err := c.Do(ctx, http.MethodPost, contPath(id, "items", url.PathEscape(item), "finish"), api.ContinuityFinishRequest{Session: session, Outcome: outcome, Text: text}, &out)
+	return out.Item, out.Counts, err
+}
+
+// ContinuityMine returns the open continuities as the session sees them.
+func (c *Client) ContinuityMine(ctx context.Context, session string) ([]bus.ContinuityMine, error) {
+	var out struct {
+		Continuities []bus.ContinuityMine `json:"continuities"`
+	}
+	err := c.Do(ctx, http.MethodGet, "/v1/continuity/mine?session="+url.QueryEscape(session), nil, &out)
+	return out.Continuities, err
+}

@@ -141,7 +141,7 @@ func waitCmd() *cobra.Command {
 With --timeout it exits 3 when nothing arrived. Lease churn events are skipped.`,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			cl := newClient()
-			req := bus.ReadRequest{Session: sessionID(), Channels: args, Peek: peek, SkipLeaseEvents: true, SkipPresenceEvents: true}
+			req := bus.ReadRequest{Session: sessionID(), Channels: args, Peek: peek, SkipLeaseEvents: true, SkipPresenceEvents: true, SkipContinuityProgress: true}
 			var deadline time.Time
 			if timeout > 0 {
 				deadline = time.Now().Add(timeout)

@@ -1,5 +1,5 @@
 {
-  "description": "claude-bus: register the session, inject bus digests and unread messages, heartbeat, end the session",
+  "description": "claude-bus: register the session, inject bus digests and unread messages, heartbeat, keep continuity runs going, end the session",
   "hooks": {
     "SessionStart": [
       { "hooks": [{ "type": "command", "command": "\"${CLAUDE_PLUGIN_ROOT}/bin/claude-bus\" hook --plugin SessionStart", "timeout": 10 }] }

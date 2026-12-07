@@ -10,14 +10,20 @@ whether they run on the macOS host or inside Docker devcontainers.
 - **Project and group channels.** Sessions on the same project, or on a group
   of related projects, can exchange messages, claim areas of work and record
   decisions.
+- **Continuity.** A persistent work queue for long autonomous runs. Claude
+  plans a large task as items with dependencies, then works through them,
+  alone or together with other sessions. Progress is recorded on every item,
+  the plan can grow along the way, and the run can be paused and resumed at
+  any point, by the same sessions or by new ones.
 - **Robust against crashed sessions.** Leases and presence carry TTLs, and a
   reaper releases anything a dead session held.
 - **Enforceable.** `claude-bus run --lease heavy -- <cmd>` waits for a slot
   before it runs the command. Claude Code hooks put bus activity into the
   model's context without the model having to remember to look.
 - **Web dashboard.** `claude-bus ui` opens a live view of every session
-  grouped by host or devcontainer, the leases and their queues, channels,
-  notes and a filterable message feed. You can post to the bus from the page.
+  grouped by host or devcontainer, each continuity as a graph (order,
+  parallel waves, which session does what), the leases and their queues,
+  channels, notes and a filterable message feed. You can post to the bus from the page.
 - **Fail-open.** If the daemon is down, hooks exit silently and `run` still
   runs the command, so a dead bus never blocks work.
 
@@ -42,6 +48,7 @@ MCP server. State lives in a single SQLite file.
 - [Per-repo configuration](#per-repo-configuration-bustoml)
 - [Devcontainers](#devcontainers)
 - [Using the bus](#using-the-bus)
+- [Continuity: autonomous runs over a shared work queue](#continuity-autonomous-runs-over-a-shared-work-queue)
 - [Web dashboard](#web-dashboard)
 - [CLI reference](#cli-reference)
 - [Daemon configuration](#daemon-configuration)
@@ -144,6 +151,8 @@ The plugin provides:
   - `bus-coordination`: channels, messages, requests and waiting.
   - `heavy-work`: wrap builds and test suites in the `heavy` lease.
   - `claiming-work`: owner and decision notes.
+  - `continuity`: plan a large task as a shared work queue and work through
+    it autonomously; stop and resume at any point.
 - **Slash commands.**
 
 | Command | What it does |
@@ -154,6 +163,11 @@ The plugin provides:
 | `/session-bus:claim <path> [what]` | Claim an area with an expiring owner note. |
 | `/session-bus:release [path]` | Release this session's claims and stray leases. |
 | `/session-bus:handoff [@label] [topic]` | Write a handoff note and notify another session. |
+| `/session-bus:continuity-start <task>` | Plan a large task as a work queue and run it to the end. |
+| `/session-bus:continuity-join [id]` | Join a running continuity as a worker. |
+| `/session-bus:continuity-status [id]` | Where a continuity stands: progress, holders, blockers. |
+| `/session-bus:continuity-stop [id]` | Pause it: every session checkpoints and stops. |
+| `/session-bus:continuity-resume [id]` | Resume a paused or interrupted continuity. |
 | `/session-bus:dashboard` | Open the web dashboard. |
 | `/session-bus:setup` | Install or repair claude-bus and diagnose problems. |
 
@@ -396,6 +410,117 @@ The CLI resolves the session in this order:
 So commands Claude runs through Bash are attributed to the right session
 automatically.
 
+## Continuity: autonomous runs over a shared work queue
+
+A continuity is a work queue kept by the daemon. Give Claude a large task and
+tell it to use continuity:
+
+> Migrate authentication to OIDC across the API and the web app. Use
+> continuity, and split the work with the session in the web repo.
+
+or run `/session-bus:continuity-start <task>`. Claude then:
+
+1. **Plans** the task as items, each with a title, a self-contained detail,
+   the items it depends on and, optionally, who should do it.
+2. **Creates** the continuity on the project channel (or a `group:` channel
+   when several repositories take part) and joins it.
+3. **Works the loop**: claim the next ready item, do it, record progress,
+   close it, claim the next one, until the queue is empty.
+
+In another session, `/session-bus:continuity-join` (or "join the continuity
+and help") makes that session a second worker on the same queue.
+
+### The queue
+
+- An item is `pending`, `in_progress`, `done`, `failed`, `blocked` (needs
+  you) or `skipped`. It is *ready* when it is pending and everything it
+  depends on is done or skipped.
+- Items without a dependency between them form a *wave* and run in parallel
+  when more than one session takes part.
+- `assignee` places work: a session label or id, or `proj:<name>` for whichever
+  session works in that repository. Unassigned items go to whoever asks first.
+  The assignee is told the moment its item becomes ready.
+- The result a session writes when it finishes an item is handed to the
+  sessions that claim the items depending on it.
+- The plan is not fixed. Any member, and you from the dashboard or the CLI,
+  can add items, change dependencies, reassign, skip or retry. Adding to a
+  finished continuity reopens it.
+
+```sh
+claude-bus continuity create --title "Migrate auth to OIDC" --plan plan.json
+claude-bus continuity show oidc-migration        # the queue, by wave
+claude-bus continuity add oidc-migration --after api "Fix the flaky login test"
+claude-bus continuity edit oidc-migration web --assign proj:web
+claude-bus continuity log oidc-migration web     # an item's history
+```
+
+`plan.json`:
+
+```json
+{"id": "oidc-migration", "title": "Migrate auth to OIDC",
+ "goal": "All services log in through OIDC; legacy cookies removed; e2e green.",
+ "items": [
+   {"id": "design", "title": "Decide token and session model", "detail": "…"},
+   {"id": "api", "title": "API accepts OIDC tokens", "deps": ["design"], "assignee": "proj:api"},
+   {"id": "web", "title": "Web login uses OIDC", "deps": ["design"], "assignee": "proj:web"},
+   {"id": "e2e", "title": "Login e2e suite passes", "deps": ["api", "web"]}
+ ]}
+```
+
+### Progress
+
+Sessions record progress on the item they hold after each meaningful step,
+and close every item with a result. Each record is kept in the continuity's
+log, shown on the item in the dashboard and posted to the channel. If a
+session holds an item for 10 minutes without recording anything, its next
+tool call brings a reminder. The session also reports to you in its own
+transcript: a line per finished item and a summary at the end.
+
+### Stopping and resuming
+
+| You want to | Do |
+|---|---|
+| Pause the whole run | `/session-bus:continuity-stop`, the ⏸ button in the dashboard, or `claude-bus continuity pause <id>` |
+| Stop one session, let the others go on | tell it to leave, or `claude-bus continuity leave <id>` in it |
+| Continue later | `/session-bus:continuity-resume <id>`, in the same session or a new one |
+| Give up on it | `claude-bus continuity cancel <id>` (the history is kept; `delete` removes it) |
+
+On a pause nothing new is handed out. Working sessions are told on their
+next tool call, write a checkpoint on their item (what is done, what is next)
+and stop. On resume, each session gets back the item it was working on, with
+its history, and continues from the checkpoint.
+
+The state lives in the daemon's database, not in a context window, so a run
+also survives things nobody planned:
+
+- **Compaction, `/clear`, a restarted session.** The SessionStart digest names
+  the continuity, the item the session holds and its last progress, and
+  `continuity next` returns that same item again.
+- **A closed or crashed session.** Its item goes back to the queue, at once
+  when the session ended and after `continuity_orphan_grace` (10 minutes) when
+  it only went silent, and keeps its progress and history for whoever picks
+  it up.
+- **A daemon restart.** Nothing is lost.
+
+### How a run keeps going
+
+A session normally stops when its turn ends. While a session is a member of
+an active continuity, the `Stop` hook sends it back to work when it still
+holds an item, when an item is ready for it, or when it should wait for other
+sessions' work. To make sure this can never trap a session, each situation
+holds it only once: if it stops again and nothing has changed, it is let go.
+A session that needs you marks its item `blocked` with the question and goes
+on with other items; when only blocked or failed items remain, it stops and
+tells you.
+
+`claude-bus continuity join --no-hold` turns the hold off for one session, and
+`CLAUDE_BUS_CONTINUITY_HOLD=0` turns it off wherever it is set. Esc
+interrupts a session as always.
+
+A session that has stopped can't be woken from outside. A worker with nothing
+to do therefore waits in `claude-bus continuity next <id> --wait 9m`, which
+returns as soon as an item becomes ready for it.
+
 ## Web dashboard
 
 The daemon serves a dashboard at `http://127.0.0.1:7777/ui`. The quickest
@@ -420,10 +545,19 @@ if you pass `--print-url`.
 
 What it shows:
 
+- **Continuity.** Each continuity as a graph. Columns are waves, left to
+  right in the order the work can happen; several items in one column run in
+  parallel. Rows are the sessions doing the work, plus one row for items
+  nobody has taken. Arrows are dependencies, and hovering an item highlights
+  what it waits for and what waits for it. Each item shows its state, its
+  holder, the latest progress and how long it took. The bar above the graph
+  shows the overall progress. Click an item for its detail, result and full
+  history, and to reassign, skip, retry or force-release it. You can add
+  items, and pause, resume or cancel the run.
 - **Where.** Each live session, grouped by host. The macOS host and every
   devcontainer (`CLAUDE_BUS_HOST=devc:<name>`) get a card each. A session
-  shows its label, project, branch, cwd, status line, the leases it holds or
-  waits for, the areas it claimed with `owner/` notes, and its channels.
+  shows its label, project, branch, cwd, status line, the continuity item it
+  is working on, the leases it holds or waits for, the areas it claimed with `owner/` notes, and its channels.
   Sessions that ended within the "show ended" window appear dimmed. A tile
   pulses when its session posts. Click a tile for the session's details and
   recent messages.
@@ -462,6 +596,18 @@ can open the dashboard too.
 | `claude-bus lease status [res]` | Show holders and the queue. |
 | `claude-bus run --lease <res> [--wait 30m] [--ttl] [--note] [--on-unavailable run\|fail] -- <cmd...>` | Run a command while holding a lease. |
 | `claude-bus note get\|set\|list\|del ...` | Manage shared notes. |
+| `claude-bus continuity create [id] [--title] [--goal] [--channel] [--plan file\|-]` | Create a continuity from a plan and join it. |
+| `claude-bus continuity list [--all] [--channel]` | List continuities. |
+| `claude-bus continuity show [id] [--log N]` | Show the queue by wave, with owners and progress. |
+| `claude-bus continuity next [id] [--wait d] [--item k]` | Claim the next ready item, or get back the one already held. Exits 3 when nothing is ready yet, 4 when all is done, 5 when paused or cancelled, 6 when stalled. |
+| `claude-bus continuity progress <id> <item> <text...> [--pct n]` | Record progress on the held item. |
+| `claude-bus continuity done\|fail\|block\|release\|skip <id> <item> [text...]` | Close work on an item. |
+| `claude-bus continuity add <id> <title...> [--id] [--detail] [--after ids] [--assign who] [--plan file\|-]` | Add items. |
+| `claude-bus continuity edit\|retry\|rm <id> <item> ...` | Change, requeue or remove an item. |
+| `claude-bus continuity join\|leave [id]` | Become or stop being a worker (`join --no-hold`: no Stop hold). |
+| `claude-bus continuity pause\|resume\|cancel [id] [note...]` | Stop and restart the run. |
+| `claude-bus continuity log <id> [item] [-n 50]` | History of a continuity or one item. |
+| `claude-bus continuity delete <id>` | Delete a continuity and its history. |
 | `claude-bus hook <event>` | Claude Code hook entrypoint; reads JSON on stdin. |
 | `claude-bus install-hooks [--user\|--project] [--dry-run] [--uninstall] [--no-mcp]` | Install the hooks and the MCP server. |
 | `claude-bus mcp-config [--project]` | Print the MCP server entry. |
@@ -484,6 +630,7 @@ Environment variables:
 | `CLAUDE_BUS_DATA_DIR` | Daemon data directory. |
 | `CLAUDE_BUS_LOG_DIR` | Hook log and state directory. Defaults to `~/Library/Logs/claude-bus` on macOS. |
 | `CLAUDE_BUS_ON_UNAVAILABLE` | Default for `run --on-unavailable`. |
+| `CLAUDE_BUS_CONTINUITY_HOLD` | `0` keeps the Stop hook from holding sessions that work on a continuity. |
 | `CLAUDE_BUS_CLIENT_CONFIG` | Client config file. Defaults to `~/.config/claude-bus/client.toml`. |
 
 The optional client config file can set `url`, `token_file`, `host` and `label`. It is
@@ -509,6 +656,7 @@ retention_messages = 10000    # per channel
 join_backlog = "2h"           # how far back a session new to a channel starts reading
 reaper_tick = "2s"            # at most 5s
 ticket_grace = "15s"          # how long a queued waiter keeps its place between polls
+continuity_orphan_grace = "10m"  # a silent session keeps its continuity item this long
 
 [resources.heavy]
 capacity = 2
@@ -525,10 +673,10 @@ A capacity increase takes effect immediately. Changing `listen` needs a restart.
 
 | Hook | What it does |
 |---|---|
-| `SessionStart` | Registers the session with its id, cwd, branch, host and `.bus.toml` channels. Injects a digest of at most 60 lines as `additionalContext`: the session's id and label, live peers, unread messages (the last 15), `heavy` holders, and `owner/` and `decision/` notes. Also fires on `/clear`, `/compact` and resume, so the model always knows its current id. |
+| `SessionStart` | Registers the session with its id, cwd, branch, host and `.bus.toml` channels. Injects a digest of at most 60 lines as `additionalContext`: the session's id and label, live peers, unread messages (the last 15), `heavy` holders, `owner/` and `decision/` notes, and the open continuities with the item the session holds. Also fires on `/clear`, `/compact` and resume, so the model always knows its current id. |
 | `UserPromptSubmit` | Sends a heartbeat. Injects new messages, if there are any, and prints nothing otherwise. Lease churn events are left out. |
-| `PostToolUse` | Throttled: it contacts the bus at most every 5s and sends a heartbeat every 20s. Injects requests and messages that mention this session. A direct mention gets through immediately; other requests get through at most once a minute. |
-| `Stop` | Sends a heartbeat. |
+| `PostToolUse` | Throttled: it contacts the bus at most every 5s and sends a heartbeat every 20s. Injects requests and messages that mention this session. A direct mention gets through immediately; other requests get through at most once a minute. Once a minute it also checks the continuity item the session holds, and reminds the session to record progress after 10 minutes without any. |
+| `Stop` | Sends a heartbeat. If the session is a member of an active continuity that still has work for it, returns `{"decision": "block", "reason": ...}` so the session carries on, once per situation. |
 | `SessionEnd` | Ends the session, releases its leases and posts `left`. |
 
 All hooks are fail-open. If the daemon is unreachable or anything goes wrong,
@@ -595,6 +743,30 @@ These decisions were not fixed by the original brief, or deviate from it:
 - **Attention cursor.** PostToolUse attention reads use a second cursor per
   session, so requests and mentions are injected once. A later
   UserPromptSubmit doesn't repeat them.
+- **Continuity state is server-side.** The queue, the claims and the log live
+  in SQLite. A session keeps nothing it would lose on compaction; `next` is
+  idempotent and returns the held item, so "what was I doing" always has an
+  answer.
+- **One item per session.** `next` returns the item a session already holds
+  instead of a second one. Parallelism comes from more sessions, not from one
+  session hoarding items.
+- **Claim order.** A session's own interrupted item first, then items assigned
+  to it, then anyone's interrupted item, then the first unassigned ready item
+  in plan order. Started work is finished before new work begins.
+- **Orphaned items.** An item returns to the queue at once when its session
+  ends, but only after `continuity_orphan_grace` when the session just stops
+  heartbeating, because a long tool call looks the same as a dead session. A
+  session whose item was requeued and not yet taken gets it back by reporting
+  progress on it.
+- **Stop hold.** The daemon gives each session a token that describes its
+  situation in a continuity (the items it holds and when they last changed,
+  or the items it could claim, or the revision it waits on). The Stop hook
+  holds a session only when the token differs from the one it last held it
+  for. That bounds the hold without a counter and without guessing whether
+  the model is stuck.
+- **Continuity chatter.** Progress, claim and membership events are posted for
+  the dashboard and the log but left out of injected context. Results,
+  failures, blocks, plan changes, pause and resume are injected.
 - **Lease events** are posted, as the brief asks, but the hooks leave them out
   of injected context. They are high-churn, and the current holders are shown
   in the digest.

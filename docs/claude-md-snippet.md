@@ -35,6 +35,14 @@ session id, the live peers, unread messages, lease holders and owner notes.
 - **Don't sleep or poll while blocked on another session.** Call `bus_wait`
   (MCP) or run `claude-bus wait --timeout 30m` (CLI). Both return as soon as a
   message arrives.
+- **Large tasks run as a continuity.** When asked to use continuity or to run
+  a large task autonomously, plan it as a work queue
+  (`claude-bus continuity create --plan -`), then loop:
+  `claude-bus continuity next <id> --wait 9m`, do the item, record progress
+  with `claude-bus continuity progress <id> <item> "<checkpoint>"`, close it
+  with `done`, `fail`, `block` or `release`. Add work you discover with
+  `claude-bus continuity add`. On a pause, release your item with a checkpoint
+  and stop.
 - **MCP tools:** pass `session=<your id>`. The id is in the SessionStart context
   and in `$CLAUDE_CODE_SESSION_ID`.
 ```

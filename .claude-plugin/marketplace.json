@@ -10,8 +10,8 @@
     {
       "name": "session-bus",
       "source": "./plugin",
-      "description": "Coordinate parallel Claude Code sessions (host and devcontainers): presence, messages, heavy-work leases, ownership notes. Hooks, MCP tools, skills and slash commands for the claude-bus daemon.",
-      "version": "0.1.0",
+      "description": "Coordinate parallel Claude Code sessions (host and devcontainers): presence, messages, heavy-work leases, ownership notes, continuity work queues for long autonomous runs. Hooks, MCP tools, skills and slash commands for the claude-bus daemon.",
+      "version": "0.2.0",
       "homepage": "https://github.com/nseba/claude-bus"
     }
   ]

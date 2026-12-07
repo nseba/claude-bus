@@ -27,8 +27,10 @@ type Overview struct {
 	Channels    []ChannelView    `json:"channels"`
 	Resources   []ResourceStatus `json:"resources"`
 	Notes       []store.Note     `json:"notes"`
-	Recent      []store.Message  `json:"recent"`
-	LastSeq     int64            `json:"last_seq"`
+	// Continuities holds every open continuity and those closed recently.
+	Continuities []ContinuityView `json:"continuities"`
+	Recent       []store.Message  `json:"recent"`
+	LastSeq      int64            `json:"last_seq"`
 }
 
 // Overview returns everything the web UI renders. Sessions that ended or
@@ -82,6 +84,18 @@ func (s *Service) Overview(ctx context.Context, history time.Duration, recent in
 	}
 	if o.Notes, err = s.NoteList(ctx, "", 500); err != nil {
 		return o, err
+	}
+	closedSince := now.Add(-max(history, 24*time.Hour))
+	s.mu.Lock()
+	o.Continuities, err = s.contListLocked(ctx, "", func(c store.Continuity) bool {
+		return c.Status == store.ContinuityActive || c.Status == store.ContinuityPaused || c.UpdatedAt.After(closedSince)
+	})
+	s.mu.Unlock()
+	if err != nil {
+		return o, err
+	}
+	if len(o.Continuities) > 30 {
+		o.Continuities = o.Continuities[:30]
 	}
 	if o.Recent, err = s.Events(ctx, -1, recent); err != nil {
 		return o, err

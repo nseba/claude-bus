@@ -69,6 +69,9 @@ func (s *Service) Reap(ctx context.Context) {
 		}
 	}
 
+	// Continuity items whose holder is gone go back to the queue.
+	s.reapContinuityLocked(ctx)
+
 	// Queue tickets nobody polls any more, and granted leases nobody picked up.
 	grace := s.Config().TicketGrace.Duration
 	for id, w := range s.tickets {

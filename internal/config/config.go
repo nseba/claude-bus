@@ -70,28 +70,32 @@ type Resource struct {
 
 // Daemon is the daemon config (<data dir>/config.toml).
 type Daemon struct {
-	Listen            string              `toml:"listen"`
-	PresenceTTL       Duration            `toml:"presence_ttl"`
-	DefaultLeaseTTL   Duration            `toml:"default_lease_ttl"`
-	RetentionDays     int                 `toml:"retention_days"`
-	RetentionMessages int                 `toml:"retention_messages"`
-	JoinBacklog       Duration            `toml:"join_backlog"`
-	ReaperTick        Duration            `toml:"reaper_tick"`
-	TicketGrace       Duration            `toml:"ticket_grace"`
-	Resources         map[string]Resource `toml:"resources"`
+	Listen            string   `toml:"listen"`
+	PresenceTTL       Duration `toml:"presence_ttl"`
+	DefaultLeaseTTL   Duration `toml:"default_lease_ttl"`
+	RetentionDays     int      `toml:"retention_days"`
+	RetentionMessages int      `toml:"retention_messages"`
+	JoinBacklog       Duration `toml:"join_backlog"`
+	ReaperTick        Duration `toml:"reaper_tick"`
+	TicketGrace       Duration `toml:"ticket_grace"`
+	// ContinuityOrphanGrace is how long a claimed continuity item stays with a
+	// session that stopped heartbeating before it returns to the queue.
+	ContinuityOrphanGrace Duration            `toml:"continuity_orphan_grace"`
+	Resources             map[string]Resource `toml:"resources"`
 }
 
 // DefaultDaemon returns the built-in defaults.
 func DefaultDaemon() Daemon {
 	return Daemon{
-		Listen:            "0.0.0.0:7777",
-		PresenceTTL:       Duration{90 * time.Second},
-		DefaultLeaseTTL:   Duration{60 * time.Second},
-		RetentionDays:     30,
-		RetentionMessages: 10000,
-		JoinBacklog:       Duration{2 * time.Hour},
-		ReaperTick:        Duration{2 * time.Second},
-		TicketGrace:       Duration{15 * time.Second},
+		Listen:                "0.0.0.0:7777",
+		PresenceTTL:           Duration{90 * time.Second},
+		DefaultLeaseTTL:       Duration{60 * time.Second},
+		RetentionDays:         30,
+		RetentionMessages:     10000,
+		JoinBacklog:           Duration{2 * time.Hour},
+		ReaperTick:            Duration{2 * time.Second},
+		TicketGrace:           Duration{15 * time.Second},
+		ContinuityOrphanGrace: Duration{10 * time.Minute},
 		Resources: map[string]Resource{
 			"heavy": {Capacity: 2, Description: "CPU/RAM-heavy work: full builds, test suites, docker image builds"},
 		},
@@ -136,6 +140,9 @@ func LoadDaemon(path string) (Daemon, error) {
 	}
 	if md.IsDefined("ticket_grace") {
 		c.TicketGrace = f.TicketGrace
+	}
+	if md.IsDefined("continuity_orphan_grace") {
+		c.ContinuityOrphanGrace = f.ContinuityOrphanGrace
 	}
 	if md.IsDefined("resources") {
 		// Declared resources replace the built-in defaults one by one.

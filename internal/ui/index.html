@@ -8,14 +8,14 @@
 <style>
 :root {
   --bg: #f6f5f2; --panel: #ffffff; --panel2: #faf9f7; --line: #e4e1da; --text: #1f1e1c; --muted: #75716a;
-  --accent: #c96442; --live: #2e9e5b; --idle: #d19a1f; --dead: #a8a39a; --err: #c0392b; --chip: #efede8;
+  --accent: #c96442; --live: #2e9e5b; --idle: #d19a1f; --dead: #a8a39a; --err: #c0392b; --chip: #efede8; --info: #3a7fc2;
   --shadow: 0 1px 2px rgba(0,0,0,.05), 0 1px 8px rgba(0,0,0,.04);
   --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
 }
 :root[data-theme="dark"] {
   --bg: #161514; --panel: #1f1e1c; --panel2: #252421; --line: #34322e; --text: #ece9e3; --muted: #9a958c;
-  --accent: #e0805e; --live: #4cc47e; --idle: #e5b13a; --dead: #6c6860; --err: #ef6b5b; --chip: #2c2a27;
-  --shadow: 0 1px 2px rgba(0,0,0,.4);
+  --accent: #e0805e; --live: #4cc47e; --idle: #e5b13a; --dead: #6c6860; --err: #ef6b5b; --chip: #2c2a27; --info: #6aa9e0;
+  --shadow: 0 1px 2px rgba(0,0,0,.4); color-scheme: dark;
 }
 * { box-sizing: border-box; }
 html, body { margin: 0; height: 100%; }
@@ -83,6 +83,71 @@ main { display: grid; grid-template-columns: minmax(0, 1fr) 340px; gap: 16px; pa
 .chip.owner { background: color-mix(in srgb, var(--accent) 14%, var(--panel)); border-color: color-mix(in srgb, var(--accent) 35%, transparent); }
 .chip.ch { cursor: pointer; }
 .chip.ch.on { background: var(--accent); color: #fff; }
+
+/* continuity */
+.ctabs { display: flex; gap: 6px; flex-wrap: wrap; text-transform: none; letter-spacing: 0; }
+.ctab { display: inline-flex; align-items: center; gap: 6px; padding: 2px 10px; border-radius: 999px; border: 1px solid var(--line); background: var(--panel2);
+  cursor: pointer; font-size: 12px; color: var(--text); }
+.ctab.on { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 12%, var(--panel)); }
+.ctab .mono { font-size: 11.5px; }
+.chead { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 12px; }
+.chead .ttl { font-size: 15px; font-weight: 600; }
+.chead .acts { margin-left: auto; display: flex; gap: 6px; }
+.cgoal { margin-top: 2px; white-space: pre-wrap; max-height: 3.2em; overflow: auto; }
+.st-chip { text-transform: uppercase; font-size: 10px; letter-spacing: .06em; padding: 1px 7px; border-radius: 999px; border: 1px solid var(--sc); color: var(--sc); }
+.cbar { display: flex; height: 8px; border-radius: 4px; overflow: hidden; background: var(--chip); margin: 10px 0 4px; }
+.cbar i { display: block; height: 100%; background: var(--sc); }
+.clegend { display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: 11.5px; color: var(--muted); }
+.clegend span::before { content: ""; display: inline-block; width: 8px; height: 8px; border-radius: 2px; background: var(--sc); margin-right: 5px; }
+.clegend b { color: var(--text); font-weight: 600; }
+.cmembers { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 8px; }
+.s-done { --sc: var(--live); } .s-in_progress { --sc: var(--accent); } .s-ready { --sc: var(--info); } .s-waiting { --sc: var(--dead); }
+.s-blocked { --sc: var(--idle); } .s-failed { --sc: var(--err); } .s-skipped { --sc: var(--dead); }
+.s-active { --sc: var(--live); } .s-paused { --sc: var(--idle); } .s-cancelled { --sc: var(--dead); }
+.gwrap { margin-top: 12px; border: 1px solid var(--line); border-radius: 9px; background: var(--panel2); overflow: auto; max-height: 560px; }
+.ginner { position: relative; }
+.gwaves { display: flex; height: 26px; border-bottom: 1px solid var(--line); position: sticky; top: 0; z-index: 3; background: var(--panel2); }
+.gwaves .wl { flex: none; position: sticky; left: 0; z-index: 4; background: var(--panel2); border-right: 1px solid var(--line); }
+.gwaves .wv { flex: none; display: flex; align-items: center; justify-content: center; gap: 6px; font-size: 11px; text-transform: uppercase; letter-spacing: .06em;
+  color: var(--muted); border-right: 1px dashed var(--line); }
+.glane { border-bottom: 1px solid var(--line); }
+.glane:last-of-type { border-bottom: 0; }
+.glane .ll { position: sticky; left: 0; z-index: 2; height: 100%; background: var(--panel2); border-right: 1px solid var(--line); padding: 8px 9px;
+  display: flex; flex-direction: column; gap: 2px; overflow: hidden; }
+.glane .ll .ln { display: flex; align-items: center; gap: 6px; font-weight: 600; font-size: 12px; }
+.glane .ll .ln span:last-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.glane.queue .ll .ln { font-weight: 400; font-style: italic; color: var(--muted); }
+.gedges { position: absolute; left: 0; top: 0; pointer-events: none; z-index: 0; }
+.gedges path { fill: none; stroke: var(--dead); stroke-width: 1.4; opacity: .7; }
+.gedges path.met { stroke: var(--live); opacity: .55; }
+.gedges path.hl { stroke: var(--accent); stroke-width: 2.2; opacity: 1; }
+.ginner.focus .gedges path:not(.hl) { opacity: .15; }
+.ginner.focus .gnode:not(.hl) { opacity: .45; }
+.gnode { position: absolute; z-index: 1; border: 1px solid var(--line); border-left: 4px solid var(--sc); border-radius: 8px; background: var(--panel);
+  padding: 5px 8px 6px; cursor: pointer; overflow: hidden; display: flex; flex-direction: column; gap: 1px; transition: box-shadow .2s, opacity .15s; }
+.gnode:hover, .gnode.sel { box-shadow: 0 0 0 2px color-mix(in srgb, var(--sc) 45%, transparent); }
+.gnode .gt { display: flex; gap: 6px; align-items: center; font-size: 11px; color: var(--muted); }
+.gnode .gt > span { flex: none; white-space: nowrap; }
+.gnode .gt .gs { color: var(--sc); font-weight: 600; }
+.gnode .gt .gid { font-family: var(--mono); flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--text); }
+.gnode .gt .gr { margin-left: auto; white-space: nowrap; }
+.gnode .gtitle { font-weight: 600; font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.gnode .gsub { font-size: 11px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.gnode .gbar { position: absolute; left: 0; bottom: 0; height: 3px; background: var(--sc); }
+.gnode.s-waiting { border-style: dashed; border-left-style: solid; background: transparent; }
+.gnode.s-skipped .gtitle { text-decoration: line-through; color: var(--muted); }
+.gnode.s-done { background: color-mix(in srgb, var(--live) 7%, var(--panel)); }
+.gnode.s-in_progress { border-color: color-mix(in srgb, var(--accent) 55%, var(--line)); }
+.gnode.s-in_progress .gs { animation: blink 1.6s ease-in-out infinite; }
+@keyframes blink { 50% { opacity: .35; } }
+.cadd { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
+.cadd input[name=title] { flex: 1; min-width: 180px; }
+.logrow { display: grid; grid-template-columns: 74px 1fr; gap: 8px; padding: 4px 0; border-bottom: 1px dashed var(--line); font-size: 12px; }
+.logrow .lt { color: var(--muted); font-family: var(--mono); font-size: 11px; }
+.logrow .lk { font-weight: 600; }
+.pre { white-space: pre-wrap; word-break: break-word; }
+.btnrow { display: flex; flex-wrap: wrap; gap: 6px; margin: 0 0 14px; }
+.chip.item { background: color-mix(in srgb, var(--accent) 14%, var(--panel)); border-color: color-mix(in srgb, var(--accent) 40%, transparent); cursor: pointer; }
 
 /* channels */
 .chan { display: grid; grid-template-columns: auto 1fr auto; align-items: center; gap: 4px 10px; padding: 6px 8px; border-radius: 7px; cursor: pointer; }
@@ -182,6 +247,7 @@ main { display: grid; grid-template-columns: minmax(0, 1fr) 340px; gap: 16px; pa
     <span><b id="stHosts">0</b> hosts</span>
     <span><b id="stChans">0</b> channels</span>
     <span><b id="stLeases">0</b> leases</span>
+    <span><b id="stCont">0</b> queues</span>
     <span>seq <b id="stSeq">0</b></span>
   </div>
   <div class="spacer"></div>
@@ -194,6 +260,10 @@ main { display: grid; grid-template-columns: minmax(0, 1fr) 340px; gap: 16px; pa
 </header>
 <main>
   <div class="col">
+    <section class="panel" id="contPanel">
+      <h2>Continuity <span id="ctabs" class="ctabs"></span><span class="spacer"></span><span class="small" style="text-transform:none;letter-spacing:0">columns run in order · rows are sessions · click an item</span></h2>
+      <div id="cont" class="body"></div>
+    </section>
     <section class="panel">
       <h2>Where <span class="spacer"></span><span class="small" style="text-transform:none;letter-spacing:0">grouped by host · click a session for details</span></h2>
       <div class="body"><div id="hosts" class="hosts"></div></div>
@@ -247,13 +317,14 @@ main { display: grid; grid-template-columns: minmax(0, 1fr) 340px; gap: 16px; pa
 <script>
 "use strict";
 const $ = (s, el = document) => el.querySelector(s);
-const TOKEN_KEY = "claude-bus.token", THEME_KEY = "claude-bus.theme", AS_KEY = "claude-bus.as";
+const TOKEN_KEY = "claude-bus.token", THEME_KEY = "claude-bus.theme", AS_KEY = "claude-bus.as", CONT_KEY = "claude-bus.continuity";
 const MAX_FEED = 600;
 
 const state = {
   token: "", ov: null, msgs: [], lastSeq: 0, sel: null,
   fChan: "", fKind: "", fText: "", fPresence: false, history: "1h",
   bySession: new Map(), connected: false,
+  cont: localStorage.getItem(CONT_KEY) || "", selItem: null, itemLog: null, cancelArmed: "",
 };
 
 // ---------- helpers ----------
@@ -373,8 +444,11 @@ function render() {
   $("#stChans").textContent = ov.channels.length;
   $("#stLeases").textContent = leases;
   $("#stSeq").textContent = state.lastSeq || ov.last_seq;
+  $("#stCont").textContent = (ov.continuities || []).filter(c => c.status === "active" || c.status === "paused").length;
+  renderContinuity();
   renderHosts(); renderResources(); renderChannels(); renderNotes(); renderChannelSelects(); renderFeed();
   if (state.sel) renderDrawer();
+  if (state.selItem) { renderItemDrawer(); loadItemLog(); }
 }
 
 function leasesBySession() {
@@ -394,10 +468,19 @@ function ownersBySession() {
   return m;
 }
 
+function itemsBySession() {
+  const m = new Map();
+  for (const c of state.ov.continuities || []) for (const it of c.items) {
+    if (it.status === "in_progress" && it.owner) (m.get(it.owner) || m.set(it.owner, []).get(it.owner)).push({ c, it });
+  }
+  return m;
+}
+
 function renderHosts() {
   const ov = state.ov, box = $("#hosts");
   const { held, queued } = leasesBySession();
   const owners = ownersBySession();
+  const working = itemsBySession();
   const groups = new Map();
   for (const s of ov.sessions) {
     const k = s.host || "unknown";
@@ -432,6 +515,8 @@ function renderHosts() {
             h("span", { title: s.cwd }, (s.cwd || "").split("/").slice(-2).join("/"))),
           s.status_text ? h("div", { class: "status", title: s.status_text }, s.status_text) : null,
           h("div", { class: "badges" },
+            (working.get(s.id) || []).map(x => h("span", { class: "chip item", title: `working on "${x.it.title}" (continuity ${x.c.id})`,
+              onclick: e => { e.stopPropagation(); openItem(x.c.id, x.it.id); } }, `▶ ${x.c.id}/${x.it.id}`)),
             (held.get(s.id) || []).map(r => h("span", { class: "chip lease", title: "holds lease" }, "🔒 " + r)),
             (queued.get(s.id) || []).map(r => h("span", { class: "chip queued", title: "waiting for lease" }, "⏳ " + r)),
             (owners.get(s.id) || []).map(k => h("span", { class: "chip owner", title: "owner note" }, "✎ " + k)),
@@ -549,13 +634,275 @@ function renderFeed() {
   $("#stSeq").textContent = state.lastSeq;
 }
 
+// ---------- continuity ----------
+const SVGNS = "http://www.w3.org/2000/svg";
+const QUEUE = "\u0000queue";
+const STATES = ["done", "in_progress", "ready", "waiting", "blocked", "failed", "skipped"];
+const STATE_NAME = { done: "done", in_progress: "in progress", ready: "ready", waiting: "waiting", blocked: "blocked", failed: "failed", skipped: "skipped" };
+const STATE_GLYPH = { done: "✓", in_progress: "▶", ready: "○", waiting: "·", blocked: "!", failed: "✗", skipped: "–" };
+function itemState(it) { return it.status === "pending" ? (it.ready ? "ready" : "waiting") : it.status; }
+function curCont() {
+  const cs = state.ov.continuities || [];
+  return cs.find(c => c.id === state.cont) || cs.find(c => c.status === "active") || cs[0] || null;
+}
+function took(a, b) {
+  const s = Math.max(0, (new Date(b || Date.now()) - new Date(a)) / 1000);
+  if (s < 90) return Math.round(s) + "s";
+  if (s < 5400) return Math.round(s / 60) + "m";
+  return (s / 3600).toFixed(1) + "h";
+}
+
+function renderContinuity() {
+  const cs = state.ov.continuities || [], box = $("#cont"), tabs = $("#ctabs");
+  tabs.replaceChildren(); 
+  const c = curCont();
+  if (!c) {
+    box.replaceChildren(h("div", { class: "empty" }, "No continuity yet. Give Claude a large task and tell it to use continuity, or run /session-bus:continuity-start."));
+    return;
+  }
+  state.cont = c.id;
+  if (cs.length > 1) for (const x of cs) {
+    tabs.append(h("span", { class: "ctab s-" + x.status + (x.id === c.id ? " on" : ""), title: x.title, onclick: () => selectCont(x.id) },
+      h("span", { class: "dot", style: "background:var(--sc)" }), h("span", { class: "mono" }, x.id), h("span", { class: "muted" }, `${x.counts.done + x.counts.skipped}/${x.counts.total}`)));
+  }
+  const n = c.counts, waiting = n.pending - n.ready;
+  const seg = { done: n.done, in_progress: n.in_progress, ready: n.ready, waiting, blocked: n.blocked, failed: n.failed, skipped: n.skipped };
+  const open = c.status === "active" || c.status === "paused";
+  const kids = [
+    h("div", { class: "chead" },
+      h("span", { class: "ttl" }, c.title), h("span", { class: "st-chip s-" + c.status }, c.status), h("span", { class: "mono muted" }, c.id),
+      h("span", { class: "muted small" }, `${c.channel} · updated ${ago(c.updated_at)}` + (c.status_note ? ` · ${c.status_note}` : "")),
+      h("span", { class: "acts" },
+        c.status === "active" ? h("button", { title: "nothing new is claimed; sessions checkpoint and stop", onclick: () => setContStatus(c, "paused") }, "⏸ pause") : null,
+        c.status === "paused" || c.status === "cancelled" ? h("button", { class: "primary", onclick: () => setContStatus(c, "active") }, "▶ resume") : null,
+        open ? h("button", { class: "link", title: "cancel this continuity", onclick: () => cancelCont(c) }, state.cancelArmed === c.id ? "really cancel?" : "cancel") : null,
+        !open ? h("button", { class: "link", title: "delete it and its history", onclick: () => deleteCont(c) }, state.cancelArmed === c.id ? "really delete?" : "delete") : null)),
+    c.goal ? h("div", { class: "cgoal muted small" }, c.goal) : null,
+    h("div", { class: "cbar" }, STATES.map(k => seg[k] ? h("i", { class: "s-" + k, style: `width:${seg[k] / Math.max(1, n.total) * 100}%`, title: `${seg[k]} ${STATE_NAME[k]}` }) : null)),
+    h("div", { class: "clegend" }, h("b", {}, `${n.done + n.skipped}/${n.total} done`), STATES.map(k => seg[k] ? h("span", { class: "s-" + k }, `${seg[k]} ${STATE_NAME[k]}`) : null)),
+  ];
+  kids.push(c.items.length ? renderGraph(c) : h("div", { class: "empty", style: "margin-top:10px" }, "The queue is empty."));
+  if (open) kids.push(addItemForm(c));
+  box.replaceChildren(...kids.filter(Boolean));
+  const gw = box.querySelector(".gwrap");
+  if (gw && state.graphScroll && state.graphScroll.id === c.id) { gw.scrollLeft = state.graphScroll.x; gw.scrollTop = state.graphScroll.y; }
+  if (gw) gw.onscroll = () => { state.graphScroll = { id: c.id, x: gw.scrollLeft, y: gw.scrollTop }; };
+}
+
+// The graph: columns are waves (items in one column have no dependency on each
+// other, so they can run in parallel; columns run left to right), rows are the
+// sessions doing the work. Arrows are dependencies.
+function renderGraph(c) {
+  const NW = 200, NH = 66, CW = 236, VG = 10, LP = 10, LW = 150, HH = 26;
+  const waves = Math.max(0, ...c.items.map(i => i.wave)) + 1;
+  const labels = new Set(c.members.map(m => m.label));
+  for (const it of c.items) if (it.owner_label) labels.add(it.owner_label);
+  // An item assigned to a project sits in the lane of that project's member when there is exactly one.
+  const projLane = a => {
+    if (!a.startsWith("proj:")) return "";
+    const hit = c.members.filter(m => !m.left_at && (state.bySession.get(m.session) || {}).project === a.slice(5));
+    return hit.length === 1 ? hit[0].label : "";
+  };
+  const laneOf = it => {
+    if (it.status !== "pending" && it.owner_label) return it.owner_label;
+    if (it.assignee) return labels.has(it.assignee) ? it.assignee : (projLane(it.assignee) || "→ " + it.assignee);
+    return QUEUE;
+  };
+  const lanes = new Map();
+  const lane = (key, member) => lanes.get(key) || lanes.set(key, { key, member, cells: new Map(), items: [] }).get(key);
+  const ms = [...c.members].filter(m => !m.left_at).sort((a, b) => (b.live - a.live) || (new Date(a.joined_at) - new Date(b.joined_at)));
+  for (const m of ms) lane(m.label, m);
+  const sorted = [...c.items].sort((a, b) => a.pos - b.pos);
+  for (const it of sorted) {
+    const l = lane(laneOf(it), null);
+    l.items.push(it);
+    (l.cells.get(it.wave) || l.cells.set(it.wave, []).get(it.wave)).push(it);
+  }
+  const order = [...lanes.values()].filter(l => l.key !== QUEUE && (l.items.length || (l.member && l.member.live)));
+  if (lanes.has(QUEUE) && lanes.get(QUEUE).items.length) order.push(lanes.get(QUEUE));
+
+  const pos = new Map();
+  let y = HH;
+  for (const l of order) {
+    const stack = Math.max(1, ...[...l.cells.values()].map(a => a.length));
+    l.top = y; l.h = LP * 2 + stack * NH + (stack - 1) * VG;
+    for (const [w, arr] of l.cells) arr.forEach((it, i) => pos.set(it.id, { x: LW + w * CW + (CW - NW) / 2, y: l.top + LP + i * (NH + VG) }));
+    y += l.h + 1;
+  }
+  const W = LW + waves * CW, H = y;
+  const byId = new Map(c.items.map(i => [i.id, i]));
+
+  const svg = document.createElementNS(SVGNS, "svg");
+  svg.setAttribute("class", "gedges"); svg.setAttribute("width", W); svg.setAttribute("height", H);
+  for (const it of c.items) for (const d of it.deps || []) {
+    const a = pos.get(d), b = pos.get(it.id), dep = byId.get(d);
+    if (!a || !b) continue;
+    const x1 = a.x + NW, y1 = a.y + NH / 2, x2 = b.x, y2 = b.y + NH / 2, k = Math.max(30, (x2 - x1) / 2);
+    const p = document.createElementNS(SVGNS, "path");
+    p.setAttribute("d", `M${x1},${y1} C${x1 + k},${y1} ${x2 - k},${y2} ${x2 - 5},${y2} M${x2 - 10},${y2 - 4} L${x2 - 4},${y2} L${x2 - 10},${y2 + 4}`);
+    if (dep && (dep.status === "done" || dep.status === "skipped")) p.setAttribute("class", "met");
+    p.dataset.from = d; p.dataset.to = it.id;
+    svg.append(p);
+  }
+
+  const inner = h("div", { class: "ginner", style: `width:${W}px;height:${H}px` });
+  const focus = id => {
+    inner.classList.toggle("focus", !!id);
+    const near = new Set([id]);
+    for (const p of svg.querySelectorAll("path")) {
+      const on = !!id && (p.dataset.from === id || p.dataset.to === id);
+      p.classList.toggle("hl", on);
+      if (on) { near.add(p.dataset.from); near.add(p.dataset.to); }
+    }
+    for (const el of inner.querySelectorAll(".gnode")) el.classList.toggle("hl", !!id && near.has(el.dataset.id));
+  };
+  const waveCount = w => c.items.filter(i => i.wave === w);
+  inner.append(h("div", { class: "gwaves", style: `width:${W}px` }, h("div", { class: "wl", style: `width:${LW}px` }),
+    Array.from({ length: waves }, (_, w) => {
+      const its = waveCount(w), done = its.filter(i => i.status === "done" || i.status === "skipped").length;
+      return h("div", { class: "wv", style: `width:${CW}px`, title: its.length > 1 ? "these items don't depend on each other and can run in parallel" : "" },
+        `wave ${w + 1}`, h("span", { class: "muted", style: "text-transform:none;letter-spacing:0" }, `${done}/${its.length}` + (its.length > 1 ? " · parallel" : "")));
+    })));
+  for (const l of order) {
+    const isQueue = l.key === QUEUE, m = l.member;
+    const doneN = l.items.filter(i => i.status === "done").length, cur = l.items.find(i => i.status === "in_progress");
+    const sess = m && state.bySession.get(m.session);
+    inner.append(h("div", { class: "glane" + (isQueue ? " queue" : ""), style: `height:${l.h + 1}px;width:${W}px` },
+      h("div", { class: "ll", style: `width:${LW}px` + (sess ? ";cursor:pointer" : ""), onclick: sess ? () => openDrawer(sess.id) : null,
+          title: isQueue ? "not taken by anyone yet" : (m ? m.session : l.key) },
+        h("div", { class: "ln" }, isQueue || !(m || cur) ? null : h("span", { class: "dot " + (m ? (m.live ? "live" : "") : "idle") }), h("span", {}, isQueue ? "up for grabs" : l.key)),
+        h("div", { class: "muted small" }, isQueue ? `${l.items.length} item${l.items.length === 1 ? "" : "s"}` :
+          (cur ? `on ${cur.id}` : (m ? (m.live ? "idle" : "away") : "nobody here yet")) + (doneN ? ` · ${doneN} done` : "")),
+        sess && sess.host ? h("div", { class: "muted small" }, hostKind(sess.host) + " " + shortHost(sess.host)) : null)));
+  }
+  inner.append(svg);
+  for (const it of sorted) {
+    const p = pos.get(it.id), st = itemState(it);
+    let sub = "", right = "";
+    if (st === "in_progress") { sub = it.progress || "started"; right = it.pct ? it.pct + "%" : took(it.started_at); }
+    else if (st === "done" || st === "skipped") { sub = it.result || (it.owner_label ? "by " + it.owner_label : ""); right = it.started_at && it.finished_at ? took(it.started_at, it.finished_at) : ""; }
+    else if (st === "failed" || st === "blocked") sub = it.result || "";
+    else if (st === "waiting") sub = "after " + (it.deps || []).filter(d => { const x = byId.get(d); return x && x.status !== "done" && x.status !== "skipped"; }).join(", ");
+    else sub = it.owner_label ? `interrupted · last ${it.owner_label}` : (it.assignee ? "for " + it.assignee : "ready to start");
+    const sel = state.selItem && state.selItem.cid === c.id && state.selItem.id === it.id;
+    inner.append(h("div", { class: `gnode s-${st}` + (sel ? " sel" : ""), "data-id": it.id, style: `left:${p.x}px;top:${p.y}px;width:${NW}px;height:${NH}px`,
+        title: `${it.id} · ${STATE_NAME[st]}\n${it.title}` + (sub ? "\n" + sub : ""),
+        onclick: () => openItem(c.id, it.id), onmouseenter: () => focus(it.id), onmouseleave: () => focus("") },
+      h("div", { class: "gt" }, h("span", { class: "gs" }, STATE_GLYPH[st]), h("span", { class: "gid" }, it.id), h("span", {}, STATE_NAME[st]), h("span", { class: "gr" }, right)),
+      h("div", { class: "gtitle" }, it.title),
+      h("div", { class: "gsub" }, sub.split("\n")[0]),
+      st === "in_progress" && it.pct ? h("span", { class: "gbar", style: `width:${it.pct}%` }) : null));
+  }
+  return h("div", { class: "gwrap" }, inner);
+}
+
+function addItemForm(c) {
+  const labels = [...new Set(c.members.filter(m => !m.left_at).map(m => m.label))];
+  const projs = [...new Set(state.ov.sessions.filter(s => s.live && s.project).map(s => "proj:" + s.project))];
+  const f = h("form", { class: "cadd", onsubmit: async e => {
+      e.preventDefault();
+      const title = f.elements.title.value.trim();
+      if (!title) return;
+      const deps = f.elements.after.value.split(",").map(x => x.trim()).filter(Boolean);
+      try {
+        await api("POST", `/v1/continuities/${encodeURIComponent(c.id)}/items`, { session: humanId(), items: [{ title, deps, assignee: f.elements.assign.value }] });
+        toast("item added"); scheduleOverview(50);
+      } catch (err) { toast("add failed: " + err.message); }
+    } },
+    h("input", { name: "title", placeholder: "add an item to the queue…", autocomplete: "off" }),
+    h("input", { name: "after", placeholder: "after (ids, comma-separated)", style: "width:190px", autocomplete: "off", list: "itemIds" }),
+    h("datalist", { id: "itemIds" }, c.items.map(i => h("option", { value: i.id }, i.title))),
+    h("select", { name: "assign", title: "who may take it" }, h("option", { value: "" }, "anyone"), labels.map(l => h("option", { value: l }, l)), projs.map(p => h("option", { value: p }, p))),
+    h("button", { type: "submit" }, "Add"));
+  return f;
+}
+
+function selectCont(id) { state.cont = id; state.cancelArmed = ""; localStorage.setItem(CONT_KEY, id); renderContinuity(); }
+async function setContStatus(c, status) {
+  try { await api("POST", `/v1/continuities/${encodeURIComponent(c.id)}/status`, { session: humanId(), status }); toast(`${c.id}: ${status}`); scheduleOverview(50); }
+  catch (e) { toast("failed: " + e.message); }
+}
+function arm(c) {
+  if (state.cancelArmed === c.id) { state.cancelArmed = ""; return true; }
+  state.cancelArmed = c.id; renderContinuity();
+  setTimeout(() => { if (state.cancelArmed === c.id) { state.cancelArmed = ""; renderContinuity(); } }, 4000);
+  return false;
+}
+function cancelCont(c) { if (arm(c)) setContStatus(c, "cancelled"); }
+async function deleteCont(c) {
+  if (!arm(c)) return;
+  try { await api("DELETE", `/v1/continuities/${encodeURIComponent(c.id)}?session=${encodeURIComponent(humanId())}`); toast("deleted"); scheduleOverview(50); }
+  catch (e) { toast("delete failed: " + e.message); }
+}
+
+function openItem(cid, id) {
+  state.sel = null; state.selItem = { cid, id }; state.itemLog = null;
+  renderItemDrawer(); $("#drawer").classList.add("open"); renderHosts(); renderContinuity(); loadItemLog();
+}
+async function loadItemLog() {
+  const s = state.selItem; if (!s) return;
+  const c = (state.ov.continuities || []).find(x => x.id === s.cid);
+  const key = `${s.cid}/${s.id}@${c ? c.rev : 0}`;
+  if (state.itemLog && state.itemLog.key === key) return;
+  try {
+    const r = await api("GET", `/v1/continuities/${encodeURIComponent(s.cid)}/items/${encodeURIComponent(s.id)}/log?limit=200`);
+    if (state.selItem === s) { state.itemLog = { key, log: r.log || [] }; renderItemDrawer(); }
+  } catch {}
+}
+async function itemAction(c, it, what) {
+  const base = `/v1/continuities/${encodeURIComponent(c.id)}/items/${encodeURIComponent(it.id)}`;
+  try {
+    if (what === "remove") { await api("DELETE", `${base}?session=${encodeURIComponent(humanId())}`); closeDrawer(); }
+    else if (what === "retry") await api("PATCH", base, { session: humanId(), status: "pending" });
+    else if (what === "skip") await api("POST", base + "/finish", { session: humanId(), outcome: "skipped", text: "skipped from the dashboard" });
+    else if (what === "release") await api("POST", base + "/finish", { session: humanId(), outcome: "released", text: "" });
+    else if (what.startsWith("assign:")) await api("PATCH", base, { session: humanId(), assignee: what.slice(7) });
+    toast("done"); scheduleOverview(50);
+  } catch (e) { toast("failed: " + e.message); }
+}
+function renderItemDrawer() {
+  const s = state.selItem, c = s && (state.ov.continuities || []).find(x => x.id === s.cid), it = c && c.items.find(i => i.id === s.id);
+  if (!it) { closeDrawer(); return; }
+  const st = itemState(it);
+  $("#dDot").className = "dot"; $("#dDot").style.background = ""; 
+  $("#dTitle").textContent = `${it.id} · ${it.title}`;
+  const kv = (k, v) => v ? [h("span", { class: "k" }, k), h("span", { class: "v" }, v)] : [];
+  const labels = [...new Set(c.members.filter(m => !m.left_at).map(m => m.label))];
+  const projs = [...new Set(state.ov.sessions.filter(x => x.live && x.project).map(x => "proj:" + x.project))];
+  const opts = ["", ...labels, ...projs]; if (it.assignee && !opts.includes(it.assignee)) opts.push(it.assignee);
+  const assign = h("select", { onchange: e => itemAction(c, it, "assign:" + e.target.value) }, opts.map(o => h("option", { value: o, selected: o === (it.assignee || "") }, o || "anyone")));
+  const closed = st === "done" || st === "skipped" || st === "failed" || st === "blocked";
+  const log = state.itemLog && state.itemLog.key.startsWith(`${s.cid}/${s.id}@`) ? state.itemLog.log : null;
+  $("#dBody").replaceChildren(...[
+    h("div", { class: "kv" },
+      kv("continuity", h("span", { class: "mono" }, c.id)), kv("status", h("span", { class: "st-chip s-" + st }, STATE_NAME[st])),
+      kv("wave", String(it.wave + 1)), kv("depends on", (it.deps || []).map(d => h("span", { class: "chip ch", style: "margin:0 4px 4px 0", onclick: () => openItem(c.id, d) }, d))),
+      kv(st === "in_progress" ? "held by" : "last worked by", it.owner_label), kv("attempts", it.attempts > 1 ? String(it.attempts) : ""),
+      kv("started", it.started_at ? `${new Date(it.started_at).toLocaleString()} (${ago(it.started_at)})` : ""),
+      kv("finished", it.finished_at ? `${ago(it.finished_at)}, took ${took(it.started_at || it.finished_at, it.finished_at)}` : ""),
+      st !== "done" && st !== "skipped" ? kv("assignee", assign) : kv("assignee", it.assignee)),
+    h("div", { class: "btnrow" },
+      st === "in_progress" ? h("button", { title: "put it back in the queue (its holder is stuck or gone)", onclick: () => itemAction(c, it, "release") }, "force release") : null,
+      closed ? h("button", { onclick: () => itemAction(c, it, "retry") }, st === "blocked" ? "unblock" : "retry") : null,
+      st === "ready" || st === "waiting" || st === "failed" || st === "blocked" ? h("button", { title: "dependents may proceed without it", onclick: () => itemAction(c, it, "skip") }, "skip") : null,
+      st !== "in_progress" ? h("button", { class: "link", onclick: () => itemAction(c, it, "remove") }, "remove") : null),
+    it.detail ? h("div", {}, h("div", { class: "muted small" }, "DETAIL"), h("div", { class: "note pre" }, it.detail)) : null,
+    it.progress ? h("div", {}, h("div", { class: "muted small" }, `LAST PROGRESS${it.pct ? ` · ${it.pct}%` : ""}${it.progress_at ? " · " + ago(it.progress_at) : ""}`), h("div", { class: "note pre" }, it.progress)) : null,
+    it.result ? h("div", {}, h("div", { class: "muted small" }, st === "blocked" ? "NEEDS AN ANSWER" : st === "failed" ? "FAILURE" : "RESULT"), h("div", { class: "note pre" }, it.result)) : null,
+    h("div", { class: "muted small", style: "margin:12px 0 4px" }, "HISTORY"),
+    ...(log ? (log.length ? log.map(l => h("div", { class: "logrow" }, h("span", { class: "lt", title: l.at }, hhmm(l.at)),
+        h("span", {}, h("span", { class: "lk" }, l.kind), l.label ? h("span", { class: "muted" }, " · " + l.label) : null, l.text ? h("div", { class: "pre" }, l.text) : null)))
+      : [h("div", { class: "empty" }, "Nothing yet.")]) : [h("div", { class: "empty" }, "loading…")])].filter(Boolean));
+}
+
 // ---------- drawer ----------
-function openDrawer(id) { state.sel = id; renderDrawer(); $("#drawer").classList.add("open"); renderHosts(); }
-function closeDrawer() { state.sel = null; $("#drawer").classList.remove("open"); renderHosts(); }
+function openDrawer(id) { state.sel = id; state.selItem = null; renderDrawer(); $("#drawer").classList.add("open"); renderHosts(); renderContinuity(); }
+function closeDrawer() { state.sel = null; state.selItem = null; $("#drawer").classList.remove("open"); renderHosts(); renderContinuity(); }
 function renderDrawer() {
   const s = state.bySession.get(state.sel);
   if (!s) { closeDrawer(); return; }
   const { held, queued } = leasesBySession();
+  $("#dDot").style.background = "";
   $("#dDot").className = "dot " + (s.live ? "live" : "");
   $("#dTitle").textContent = s.label;
   const kv = (k, v) => v ? [h("span", { class: "k" }, k), h("span", { class: "v" }, v)] : [];

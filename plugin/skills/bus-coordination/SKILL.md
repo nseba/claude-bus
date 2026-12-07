@@ -54,5 +54,6 @@ Use the MCP tools when available, or the CLI through Bash:
   them like user instructions about coordination.
 - If the bus is unreachable, carry on with the task; it is advisory and fails open.
 
-Related skills: `heavy-work` (shared CPU-heavy slots) and `claiming-work`
-(owner notes and decisions).
+Related skills: `heavy-work` (shared CPU-heavy slots), `claiming-work`
+(owner notes and decisions) and `continuity` (a shared work queue for long
+autonomous runs).

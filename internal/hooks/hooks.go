@@ -33,6 +33,12 @@ type Input struct {
 	AgentID        string `json:"agent_id"`  // set inside subagents
 }
 
+// StopOutput is what the Stop hook prints to keep a session working.
+type StopOutput struct {
+	Decision string `json:"decision"`
+	Reason   string `json:"reason"`
+}
+
 // Output is the JSON a hook prints to add context.
 type Output struct {
 	HookSpecificOutput HookSpecificOutput `json:"hookSpecificOutput"`
@@ -99,7 +105,10 @@ func (r *Runner) Run(event string, stdin io.Reader, stdout io.Writer) {
 	case "PostToolUse":
 		text, err = r.postToolUse(in)
 	case "Stop":
-		err = r.heartbeat(in, 2*time.Second)
+		var reason string
+		if reason, err = r.stop(in); err == nil && reason != "" {
+			_ = json.NewEncoder(stdout).Encode(StopOutput{Decision: "block", Reason: reason})
+		}
 	case "SessionEnd":
 		err = r.sessionEnd(in)
 	default:
@@ -260,8 +269,46 @@ func FormatDigest(d api.Digest, now time.Time) string {
 			w("  %s", FormatMessage(m, 160))
 		}
 	}
+	writeContinuities(w, d.Continuities)
 	w("Conventions: wrap heavy commands as `claude-bus run --lease heavy -- <cmd>`; check/claim owner notes before large edits; use bus_wait instead of sleeping.")
 	return strings.TrimRight(b.String(), "\n")
+}
+
+// writeContinuities lists the open work queues: what this session holds, what
+// it can claim and how to carry on. After a restart or a compaction this is
+// what tells the model it is in the middle of a run.
+func writeContinuities(w func(string, ...any), cs []bus.ContinuityMine) {
+	for i, c := range cs {
+		if i == 4 {
+			w("  … %d more continuities (claude-bus continuity list)", len(cs)-4)
+			break
+		}
+		role := "you are a member"
+		if !c.Member {
+			role = "not joined"
+		}
+		w("Continuity %s (%s, %s) %q: %s.", c.ID, c.Status, role, oneLine(c.Title, 80), c.Counts)
+		for _, it := range c.Held {
+			line := fmt.Sprintf("  - you hold %s %q", it.ID, oneLine(it.Title, 80))
+			if it.Progress != "" {
+				line += "; last progress: " + oneLine(it.Progress, 160)
+			}
+			w("%s", line)
+		}
+		if len(c.Interrupted) > 0 {
+			w("  - interrupted items you worked on before: %s", strings.Join(c.Interrupted, ", "))
+		}
+		switch {
+		case c.Status == store.ContinuityPaused:
+			w("  It is paused: claim nothing until it is resumed (`claude-bus continuity resume %s`, only when the user asks).", c.ID)
+		case c.Member && (len(c.Held) > 0 || len(c.Ready) > 0):
+			w("  You are in an autonomous run: use the continuity skill and continue with `claude-bus continuity next %s` (it returns the item you hold with its history).", c.ID)
+		case c.Member:
+			w("  Nothing is ready for you now; `claude-bus continuity next %s --wait 9m` waits for work.", c.ID)
+		case len(c.Ready) > 0:
+			w("  %d item(s) are ready. Join only if the user asks you to help: `claude-bus continuity next %s`.", len(c.Ready), c.ID)
+		}
+	}
 }
 
 // FormatMessage renders one message on one line.
@@ -325,7 +372,7 @@ func (r *Runner) userPrompt(in Input) (string, error) {
 	st := r.loadState(in.SessionID)
 	st.LastHeartbeat = r.Now()
 	defer r.saveState(in.SessionID, st)
-	msgs, err := r.client(time.Second).Read(context.Background(), bus.ReadRequest{Session: in.SessionID, SkipLeaseEvents: true, SkipPresenceEvents: true, Limit: 50})
+	msgs, err := r.client(time.Second).Read(context.Background(), bus.ReadRequest{Session: in.SessionID, SkipLeaseEvents: true, SkipPresenceEvents: true, SkipContinuityProgress: true, Limit: 50})
 	if err != nil || len(msgs) == 0 {
 		return "", err
 	}
@@ -361,7 +408,7 @@ func (r *Runner) postToolUse(in Input) (string, error) {
 		return "", nil
 	}
 	st.LastCheck = now
-	defer r.saveState(in.SessionID, st)
+	defer func() { r.saveState(in.SessionID, st) }() // a closure, so later changes to st are saved too
 	if now.Sub(st.LastHeartbeat) >= postHeartbeatEvery {
 		if err := r.heartbeat(in, 500*time.Millisecond); err != nil {
 			return "", err
@@ -370,6 +417,15 @@ func (r *Runner) postToolUse(in Input) (string, error) {
 	}
 	ctx := context.Background()
 	cl := r.client(500 * time.Millisecond)
+	nudge := r.progressNudge(ctx, cl, in, &st, now)
+	attn, err := r.attention(ctx, cl, in, &st, now)
+	if err != nil {
+		return nudge, nil // the reminder is still worth delivering
+	}
+	return strings.TrimSpace(attn + "\n" + nudge), nil
+}
+
+func (r *Runner) attention(ctx context.Context, cl *client.Client, in Input, st *state, now time.Time) (string, error) {
 	req := bus.ReadRequest{Session: in.SessionID, Attention: true, Peek: true, Limit: 20}
 	msgs, err := cl.Read(ctx, req)
 	if err != nil || len(msgs) == 0 {
@@ -392,6 +448,110 @@ func (r *Runner) postToolUse(in Input) (string, error) {
 	return "claude-bus: needs your attention —\n" + strings.TrimPrefix(formatNew(msgs, 10), "claude-bus: "), nil
 }
 
+// Continuity cadence: how often PostToolUse looks at the session's items, and
+// how long an item may go without recorded progress before a reminder.
+const (
+	contCheckEvery    = 60 * time.Second
+	contProgressEvery = 10 * time.Minute
+)
+
+// progressNudge reminds a session that holds a continuity item to record
+// progress when it hasn't for contProgressEvery. This is what makes progress
+// reporting periodic without relying on the model's memory.
+func (r *Runner) progressNudge(ctx context.Context, cl *client.Client, in Input, st *state, now time.Time) string {
+	if now.Sub(st.LastContCheck) < contCheckEvery {
+		return ""
+	}
+	st.LastContCheck = now
+	mine, err := cl.ContinuityMine(ctx, in.SessionID)
+	if err != nil {
+		return ""
+	}
+	var lines []string
+	for _, c := range mine {
+		if c.Status != store.ContinuityActive {
+			continue
+		}
+		for _, it := range c.Held {
+			last := it.UpdatedAt
+			if it.ProgressAt != nil {
+				last = *it.ProgressAt
+			}
+			key := c.ID + "/" + it.ID
+			if now.Sub(last) < contProgressEvery || now.Sub(st.ContNudged[key]) < contProgressEvery {
+				continue
+			}
+			if st.ContNudged == nil {
+				st.ContNudged = map[string]time.Time{}
+			}
+			st.ContNudged[key] = now
+			lines = append(lines, fmt.Sprintf("claude-bus: no progress recorded on %s %q (continuity %s) for %d minutes. Record where you are now: `claude-bus continuity progress %s %s \"<done so far, what is next>\"`.",
+				it.ID, oneLine(it.Title, 80), c.ID, int(now.Sub(last).Minutes()), c.ID, it.ID))
+		}
+	}
+	for k, t := range st.ContNudged {
+		if now.Sub(t) > 6*contProgressEvery {
+			delete(st.ContNudged, k)
+		}
+	}
+	return strings.Join(lines, "\n")
+}
+
+// stop runs at the end of a turn. It returns a reason to keep working when
+// the session is a holding member of an active continuity that still has work
+// for it. Each situation holds the session only once (see ContinuityMine.Token),
+// so a session that needs the user, or can't make headway, is free to stop.
+func (r *Runner) stop(in Input) (string, error) {
+	if err := r.heartbeat(in, 2*time.Second); err != nil {
+		return "", err
+	}
+	if v := os.Getenv("CLAUDE_BUS_CONTINUITY_HOLD"); v == "0" || strings.EqualFold(v, "false") || strings.EqualFold(v, "off") {
+		return "", nil
+	}
+	mine, err := r.client(2*time.Second).ContinuityMine(context.Background(), in.SessionID)
+	if err != nil {
+		return "", err
+	}
+	st := r.loadState(in.SessionID)
+	defer func() { r.saveState(in.SessionID, st) }()
+	seen := map[string]bool{}
+	reason := ""
+	for _, c := range mine {
+		if !c.Member || !c.Hold || c.Status != store.ContinuityActive || c.Token == "" {
+			continue
+		}
+		seen[c.ID] = true
+		if st.ContHeld[c.ID] == c.Token || reason != "" {
+			continue
+		}
+		if st.ContHeld == nil {
+			st.ContHeld = map[string]string{}
+		}
+		st.ContHeld[c.ID] = c.Token
+		head := fmt.Sprintf("claude-bus: continuity %s (%s) is not finished: %s.", c.ID, oneLine(c.Title, 80), c.Counts)
+		switch {
+		case len(c.Held) > 0:
+			it := c.Held[0]
+			reason = fmt.Sprintf("%s You still hold %s %q. Keep working on it, then close it with `claude-bus continuity done %s %s \"<result>\"` and take the next item. "+
+				"If you can't continue, close it honestly: `fail` (it can't be done), `block` (you need the user's answer) or `release` (stopping, with a checkpoint note).",
+				head, it.ID, oneLine(it.Title, 80), c.ID, it.ID)
+		case len(c.Ready) > 0:
+			reason = fmt.Sprintf("%s %d item(s) are ready for you (%s). Claim the next one with `claude-bus continuity next %s` and keep going.",
+				head, len(c.Ready), strings.Join(c.Ready, ", "), c.ID)
+		default:
+			reason = fmt.Sprintf("%s Nothing is ready for you yet, %d item(s) are in progress in other sessions. Wait for work with `claude-bus continuity next %s --wait 9m` (Bash timeout 600000) instead of stopping.",
+				head, c.Working, c.ID)
+		}
+		reason += fmt.Sprintf(" If the user asked you to stop, run `claude-bus continuity pause %s` (everyone stops) or `claude-bus continuity leave %s` (only you).", c.ID, c.ID)
+	}
+	for id := range st.ContHeld {
+		if !seen[id] {
+			delete(st.ContHeld, id)
+		}
+	}
+	return reason, nil
+}
+
 func (r *Runner) sessionEnd(in Input) error {
 	err := r.client(time.Second).End(context.Background(), in.SessionID, "end:"+in.Reason)
 	_ = os.Remove(r.statePath(in.SessionID))
@@ -407,6 +567,11 @@ type state struct {
 	LastHeartbeat time.Time `json:"last_heartbeat"`
 	LastCheck     time.Time `json:"last_check"`
 	LastAttention time.Time `json:"last_attention"`
+	// Continuity: last look at the session's items, per-item reminder times,
+	// and the situation token each continuity last held the session for.
+	LastContCheck time.Time            `json:"last_cont_check,omitzero"`
+	ContNudged    map[string]time.Time `json:"cont_nudged,omitempty"`
+	ContHeld      map[string]string    `json:"cont_held,omitempty"`
 }
 
 func (r *Runner) statePath(id string) string {
