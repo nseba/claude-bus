@@ -630,6 +630,7 @@ Environment variables:
 | `CLAUDE_BUS_DATA_DIR` | Daemon data directory. |
 | `CLAUDE_BUS_LOG_DIR` | Hook log and state directory. Defaults to `~/Library/Logs/claude-bus` on macOS. |
 | `CLAUDE_BUS_ON_UNAVAILABLE` | Default for `run --on-unavailable`. |
+| `CLAUDE_BUS_KEEPALIVE` | `0` stops the plugin's MCP bridge from heartbeating an idle session. |
 | `CLAUDE_BUS_CONTINUITY_HOLD` | `0` keeps the Stop hook from holding sessions that work on a continuity. |
 | `CLAUDE_BUS_CLIENT_CONFIG` | Client config file. Defaults to `~/.config/claude-bus/client.toml`. |
 
@@ -770,10 +771,14 @@ These decisions were not fixed by the original brief, or deviate from it:
 - **Lease events** are posted, as the brief asks, but the hooks leave them out
   of injected context. They are high-churn, and the current holders are shown
   in the digest.
-- **Presence revival.** When a session's presence expires, it is ended and its
-  leases are released. Its next hook call gets `404` on the heartbeat and
-  registers again, which makes it show up as `joined` again. This covers a
-  laptop that slept.
+- **Presence.** With the plugin, the MCP bridge process that Claude Code
+  starts for each session heartbeats every 25 seconds, so a session stays
+  live for as long as Claude Code runs, also while it sits idle
+  (`CLAUDE_BUS_KEEPALIVE=0` turns this off). With `install-hooks` only tool
+  calls and prompts heartbeat, so an idle session expires after
+  `presence_ttl`. Expiry ends the session and releases its leases. The next
+  heartbeat brings an expired session back with its label and channels, which
+  covers a laptop that slept. A session that ended explicitly stays ended.
 - **MCP auth** uses `headersHelper` instead of `${VAR}` header expansion,
   because Claude Code blanks credential-looking variables in remote MCP headers
   and the token shouldn't be stored in `~/.claude.json`.

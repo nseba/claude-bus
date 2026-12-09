@@ -286,9 +286,9 @@ func TestPresenceExpiry(t *testing.T) {
 	if len(who) != 1 || who[0].ID != "B" {
 		t.Fatalf("who: %+v", who)
 	}
-	// A heartbeat after expiry is rejected so the client re-registers.
-	if err := s.Heartbeat(ctx, "A", ""); !errors.Is(err, ErrNotFound) {
-		t.Fatalf("heartbeat after expiry: %v", err)
+	// A heartbeat for a session the bus never saw is rejected so the client registers.
+	if err := s.Heartbeat(ctx, "nobody", ""); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("heartbeat for unknown session: %v", err)
 	}
 }
 
@@ -442,5 +442,32 @@ func TestSkipPresenceEvents(t *testing.T) {
 	}
 	if len(ms) != 1 || ms[0].Body != "real work" {
 		t.Fatalf("got %+v", ms)
+	}
+}
+
+// A heartbeat brings back a session that only expired, but not one that ended.
+func TestHeartbeatRevivesExpired(t *testing.T) {
+	s := newSvc(t, func(c *config.Daemon) { c.PresenceTTL.Duration = 50 * time.Millisecond })
+	ctx := context.Background()
+	if _, err := s.Register(ctx, RegisterRequest{ID: "A", Label: "a", Channels: []string{"proj:x"}}); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(80 * time.Millisecond)
+	s.Reap(ctx)
+	if live, _ := s.Who(ctx, ""); len(live) != 0 {
+		t.Fatalf("expected expiry, live: %+v", live)
+	}
+	if err := s.Heartbeat(ctx, "A", ""); err != nil {
+		t.Fatalf("heartbeat after expiry: %v", err)
+	}
+	live, _ := s.Who(ctx, "proj:x")
+	if len(live) != 1 || live[0].Label != "a" {
+		t.Fatalf("not revived with its channel: %+v", live)
+	}
+	if err := s.End(ctx, "A", "clear"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Heartbeat(ctx, "A", ""); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("ended session must stay ended, got %v", err)
 	}
 }

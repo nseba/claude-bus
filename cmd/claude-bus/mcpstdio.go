@@ -3,6 +3,7 @@ package main
 import (
 	"bufio"
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -13,6 +14,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/nseba/claude-bus/internal/client"
 	"github.com/nseba/claude-bus/internal/config"
 	"github.com/nseba/claude-bus/internal/mcp"
 )
@@ -27,8 +29,40 @@ func mcpStdioCmd() *cobra.Command {
 		Short:  "Serve the bus MCP tools over stdio by proxying to the daemon (used by the Claude Code plugin)",
 		Hidden: true,
 		RunE: func(cmd *cobra.Command, args []string) error {
+			// This process lives exactly as long as the Claude session that
+			// started it, so it keeps the session present on the bus while
+			// Claude is idle and no hook fires.
+			stop := make(chan struct{})
+			defer close(stop)
+			go keepAlive(os.Getenv("CLAUDE_CODE_SESSION_ID"), keepAliveEvery, stop)
 			return proxyMCP(os.Stdin, os.Stdout, config.ClientURL()+"/mcp")
 		},
+	}
+}
+
+// keepAliveEvery is well under the default presence TTL (90s) so one missed
+// beat does not expire the session.
+const keepAliveEvery = 25 * time.Second
+
+// keepAlive heartbeats the session until stop closes. It never registers a
+// session: the hooks do that, and a session that ended explicitly (/clear,
+// exit) must stay ended. Errors are ignored; the next beat retries, which
+// also covers daemon restarts.
+func keepAlive(session string, every time.Duration, stop <-chan struct{}) {
+	if session == "" || os.Getenv("CLAUDE_BUS_KEEPALIVE") == "0" {
+		return
+	}
+	cl := client.New()
+	cl.HTTP = &http.Client{Timeout: 5 * time.Second}
+	t := time.NewTicker(every)
+	defer t.Stop()
+	for {
+		select {
+		case <-stop:
+			return
+		case <-t.C:
+			_ = cl.Heartbeat(context.Background(), session, "")
+		}
 	}
 }
 

@@ -308,17 +308,27 @@ func defaultLabel(r RegisterRequest) string {
 	return l
 }
 
-// Heartbeat refreshes presence. Returns ErrNotFound if the session is unknown or ended,
-// so the caller can re-register.
+// Heartbeat refreshes presence. A session that only expired (it was silent
+// for longer than the presence TTL, for example while the machine slept)
+// becomes live again with its label and channels. Returns ErrNotFound if the
+// session is unknown or ended explicitly, so the caller can re-register.
 func (s *Service) Heartbeat(ctx context.Context, id, status string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	ok, err := s.st.Touch(ctx, id, status, s.now())
-	if err != nil {
+	if err != nil || ok {
+		return err
+	}
+	if ok, err = s.st.Revive(ctx, id, s.now()); err != nil {
 		return err
 	}
 	if !ok {
 		return ErrNotFound
+	}
+	if sess, err := s.st.GetSession(ctx, id); err == nil {
+		for _, c := range sess.Channels {
+			s.eventLocked(ctx, c, sess.Label+" is back", map[string]any{"event": "session.joined", "session": id})
+		}
 	}
 	return nil
 }

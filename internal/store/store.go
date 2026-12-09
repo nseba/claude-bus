@@ -225,6 +225,18 @@ func (s *Store) Touch(ctx context.Context, id, status string, now time.Time) (bo
 	return n > 0, nil
 }
 
+// Revive makes a session live again if it ended only because its presence
+// lapsed. Sessions that ended explicitly stay ended.
+func (s *Store) Revive(ctx context.Context, id string, now time.Time) (bool, error) {
+	res, err := s.db.ExecContext(ctx, `UPDATE sessions SET ended_at=NULL, end_reason='', last_seen_at=?
+  WHERE id=? AND ended_at IS NOT NULL AND end_reason='expired'`, ms(now), id)
+	if err != nil {
+		return false, err
+	}
+	n, _ := res.RowsAffected()
+	return n > 0, nil
+}
+
 // EndSession marks a session ended. Returns false if it was already ended or unknown.
 func (s *Store) EndSession(ctx context.Context, id, reason string, now time.Time) (bool, error) {
 	res, err := s.db.ExecContext(ctx, `UPDATE sessions SET ended_at=?, end_reason=? WHERE id=? AND ended_at IS NULL`, ms(now), reason, id)
