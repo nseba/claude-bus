@@ -102,14 +102,14 @@ func doctorCmd() *cobra.Command {
 			found := false
 			for _, p := range []string{filepath.Join(config.ClaudeConfigDir(), "settings.json"), filepath.Join(config.GitRoot(cwd), ".claude", "settings.json")} {
 				if s, err := hooks.ReadJSONFile(p); err == nil && hooks.HasHooks(s) {
-					ok("hooks installed in %s (install-hooks)", p)
+					ok("hooks installed in %s (install-hooks): %s", p, strings.Join(hooks.InstalledHooks(s), ", "))
 					found = true
 				}
 			}
 			plugin := pluginInstalled()
 			switch {
 			case plugin && found:
-				ok("plugin %s installed; it stays quiet while the install-hooks entries exist (claude-bus install-plugin removes them)", pluginID)
+				ok("plugin %s installed; its copy of each hook listed above stays quiet (claude-bus install-plugin removes those entries)", pluginID)
 			case plugin:
 				ok("plugin %s installed (hooks, MCP tools, skills)", pluginID)
 			case !found:

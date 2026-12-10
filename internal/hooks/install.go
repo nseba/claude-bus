@@ -268,6 +268,20 @@ func MCPServerConfig(bin, url string) map[string]any {
 	}
 }
 
+// InstalledHooks lists the claude-bus hooks a settings document runs, in
+// install order.
+func InstalledHooks(settings map[string]any) []string {
+	var out []string
+	seen := map[string]bool{}
+	for _, ev := range installEvents {
+		if !seen[ev.Hook] && HasHook(settings, ev.Hook) {
+			seen[ev.Hook] = true
+			out = append(out, ev.Hook)
+		}
+	}
+	return out
+}
+
 // HasHook reports whether a settings document has a claude-bus entry that
 // runs the given hook (SessionStart, ..., Watch).
 func HasHook(settings map[string]any, hook string) bool {
