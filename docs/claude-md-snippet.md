@@ -33,8 +33,11 @@ session id, the live peers, unread messages, lease holders and owner notes.
 - **Address a session directly.** Mention its label as `@<label>`, or post with
   `--kind request` when you need someone to act.
 - **Don't sleep or poll while blocked on another session.** Call `bus_wait`
-  (MCP) or run `claude-bus wait --timeout 30m` (CLI). Both return as soon as a
-  message arrives.
+  (MCP) or run `claude-bus wait --timeout 30m` (CLI) in the foreground. Both
+  return as soon as a message arrives.
+- **Don't start a background bus listener.** A claude-bus hook wakes the
+  session when a request or a message addressed to it arrives, also while it
+  is idle and after compaction. Its reminder starts with `claude-bus:`.
 - **Large tasks run as a continuity.** When asked to use continuity or to run
   a large task autonomously, plan it as a work queue
   (`claude-bus continuity create --plan -`), then loop:

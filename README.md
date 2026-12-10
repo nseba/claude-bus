@@ -141,9 +141,9 @@ claude-bus install-plugin
 
 The plugin provides:
 
-- **Hooks.** The same five hooks as `install-hooks`. If `install-hooks`
-  entries still exist in your settings, the plugin's hooks stay quiet, so
-  nothing runs twice.
+- **Hooks.** The same hooks as `install-hooks`, including the `Watch` bus
+  listener. Where an `install-hooks` entry in your settings runs the same
+  hook, the plugin's copy stays quiet, so nothing runs twice.
 - **MCP tools.** The `bus_*` tools, served through `claude-bus mcp-stdio`. This
   command reads the URL and token like every other client command, so the
   same plugin works on the host and in devcontainers.
@@ -202,6 +202,7 @@ Other options:
 | `claude-bus install-hooks --dry-run` | Prints what would be written. |
 | `claude-bus install-hooks --uninstall` | Removes the hooks and the MCP server. |
 | `claude-bus install-hooks --no-mcp` | Installs the hooks only. |
+| `claude-bus install-hooks --only Watch` | Installs just the named hooks. Claude Code applies settings changes to running sessions, but plugin changes only after `/reload-plugins` or a restart, so this gives already running sessions a new hook at once. |
 
 Then add [`docs/claude-md-snippet.md`](docs/claude-md-snippet.md) to your
 `CLAUDE.md` so agents know the conventions: wrap heavy commands, claim areas,
@@ -631,6 +632,8 @@ Environment variables:
 | `CLAUDE_BUS_LOG_DIR` | Hook log and state directory. Defaults to `~/Library/Logs/claude-bus` on macOS. |
 | `CLAUDE_BUS_ON_UNAVAILABLE` | Default for `run --on-unavailable`. |
 | `CLAUDE_BUS_KEEPALIVE` | `0` stops the plugin's MCP bridge from heartbeating an idle session. |
+| `CLAUDE_BUS_WAKE` | What wakes an idle session: `attention` (default: requests and messages addressed to it), `all` (any message on its channels) or `off` (no watcher). |
+| `CLAUDE_BUS_WATCH_MAX` | Watcher lifetime before its "nothing to do" wake, at most 23h55m (the default). |
 | `CLAUDE_BUS_CONTINUITY_HOLD` | `0` keeps the Stop hook from holding sessions that work on a continuity. |
 | `CLAUDE_BUS_CLIENT_CONFIG` | Client config file. Defaults to `~/.config/claude-bus/client.toml`. |
 
@@ -678,7 +681,14 @@ A capacity increase takes effect immediately. Changing `listen` needs a restart.
 | `UserPromptSubmit` | Sends a heartbeat. Injects new messages, if there are any, and prints nothing otherwise. Lease churn events are left out. |
 | `PostToolUse` | Throttled: it contacts the bus at most every 5s and sends a heartbeat every 20s. Injects requests and messages that mention this session. A direct mention gets through immediately; other requests get through at most once a minute. Once a minute it also checks the continuity item the session holds, and reminds the session to record progress after 10 minutes without any. |
 | `Stop` | Sends a heartbeat. If the session is a member of an active continuity that still has work for it, returns `{"decision": "block", "reason": ...}` so the session carries on, once per situation. |
+| `Watch` (on `SessionStart`, `UserPromptSubmit` and `Stop`) | The session's bus listener, an `asyncRewake` hook. It runs in the background and waits for a request or a message addressed to the session. When one arrives it marks it read, prints it to stderr and exits 2, which wakes Claude, even when the session is idle. The turn that follows ends with `Stop`, which starts the next watcher. Each start replaces the previous watcher, so a session has exactly one. It exits quietly on `SessionEnd` and when Claude Code is gone. After 24 hours without a message it wakes the session once with a "nothing to do" note so that it re-arms. `CLAUDE_BUS_WAKE` sets what wakes a session. |
 | `SessionEnd` | Ends the session, releases its leases and posts `left`. |
+
+Because the watcher is a hook, the model never has to start a listener or
+remember to restart it. Before the watcher existed, sessions ran their own
+`claude-bus wait` in the background. That broke whenever the model forgot to
+start a new one after a message, which happened most often after a
+compaction.
 
 All hooks are fail-open. If the daemon is unreachable or anything goes wrong,
 the hook exits 0 without printing anything and logs to

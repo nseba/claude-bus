@@ -20,27 +20,38 @@ func hookCmd() *cobra.Command {
 	var fromPlugin bool
 	c := &cobra.Command{
 		Use:   "hook <event>",
-		Short: "Claude Code hook entrypoint (reads hook JSON on stdin; always exits 0)",
-		Args:  cobra.MaximumNArgs(1),
+		Short: "Claude Code hook entrypoint (reads hook JSON on stdin; exits 0, or 2 when Watch wakes the session)",
+		Long: `Claude Code hook entrypoint. Reads the hook JSON on stdin.
+
+The events SessionStart, UserPromptSubmit, PostToolUse, Stop and SessionEnd
+always exit 0. "Watch" is the bus listener, run as an asyncRewake hook: it
+waits for messages that should wake the session and exits 2 with them on
+stderr, which wakes Claude even when the session is idle. CLAUDE_BUS_WAKE
+picks what wakes it: attention (default: requests and messages addressed to
+the session), all (any message on its channels) or off.`,
+		Args: cobra.MaximumNArgs(1),
 		Run: func(cmd *cobra.Command, args []string) {
 			ev := ""
 			if len(args) == 1 {
 				ev = args[0]
 			}
-			if fromPlugin && settingsHooksInstalled() {
+			if fromPlugin && settingsHookInstalled(ev) {
 				_, _ = io.Copy(io.Discard, os.Stdin)
-				return // install-hooks entries run instead; don't double up
+				return // an install-hooks entry runs this hook instead; don't double up
+			}
+			if ev == "Watch" {
+				os.Exit(hooks.NewRunner().Watch(os.Stdin, os.Stderr))
 			}
 			hooks.NewRunner().Run(ev, os.Stdin, os.Stdout)
 		},
 	}
-	c.Flags().BoolVar(&fromPlugin, "plugin", false, "called by the Claude Code plugin: stay silent if install-hooks entries exist")
+	c.Flags().BoolVar(&fromPlugin, "plugin", false, "called by the Claude Code plugin: stay silent if an install-hooks entry runs the same hook")
 	return c
 }
 
-// settingsHooksInstalled reports claude-bus hooks in the user's or the
-// current project's Claude settings.
-func settingsHooksInstalled() bool {
+// settingsHookInstalled reports an install-hooks entry for the given hook in
+// the user's or the current project's Claude settings.
+func settingsHookInstalled(hook string) bool {
 	paths := []string{filepath.Join(config.ClaudeConfigDir(), "settings.json")}
 	if cwd, err := os.Getwd(); err == nil {
 		if root := config.GitRoot(cwd); root != "" {
@@ -48,7 +59,7 @@ func settingsHooksInstalled() bool {
 		}
 	}
 	for _, p := range paths {
-		if s, err := hooks.ReadJSONFile(p); err == nil && hooks.HasHooks(s) {
+		if s, err := hooks.ReadJSONFile(p); err == nil && hooks.HasHook(s, hook) {
 			return true
 		}
 	}
@@ -129,6 +140,7 @@ func installBin(project bool) string {
 
 func installHooksCmd() *cobra.Command {
 	var user, project, noMCP, uninstall, dryRun bool
+	var only []string
 	var bin, settingsPath string
 	c := &cobra.Command{
 		Use:   "install-hooks [--user|--project]",
@@ -137,10 +149,23 @@ func installHooksCmd() *cobra.Command {
 MCP server at user scope. --project writes <repo>/.claude/settings.json and
 <repo>/.mcp.json using the bare "claude-bus" command (must be on PATH) so the
 files can be committed. Existing settings are merged, never clobbered, and a
-timestamped backup is written first.`,
+timestamped backup is written first.
+
+--only installs just the named hooks and leaves the others as they are, for
+example --only Watch to give sessions started before the plugin had the bus
+watcher the watcher too: Claude Code applies settings changes to running
+sessions, but plugin changes only after /reload-plugins or a restart.`,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if user && project {
 				return errors.New("choose --user or --project")
+			}
+			for _, h := range only {
+				if !hooks.KnownHook(h) {
+					return fmt.Errorf("--only: unknown hook %q", h)
+				}
+			}
+			if len(only) > 0 {
+				noMCP = true // the plugin, or an earlier full install, provides the MCP server
 			}
 			if bin == "" {
 				bin = hookBin(project)
@@ -167,7 +192,7 @@ timestamped backup is written first.`,
 			if uninstall {
 				s = hooks.RemoveHooks(s)
 			} else {
-				s = hooks.MergeHooks(s, bin)
+				s = hooks.MergeHooks(s, bin, only...)
 			}
 			if dryRun {
 				fmt.Printf("# %s\n", settingsPath)
@@ -203,6 +228,7 @@ timestamped backup is written first.`,
 	c.Flags().BoolVar(&noMCP, "no-mcp", false, "don't register the MCP server")
 	c.Flags().BoolVar(&uninstall, "uninstall", false, "remove claude-bus hooks and MCP server")
 	c.Flags().BoolVar(&dryRun, "dry-run", false, "print what would be written")
+	c.Flags().StringSliceVar(&only, "only", nil, "install just these hooks (e.g. Watch); implies --no-mcp")
 	c.Flags().StringVar(&bin, "bin", "", "claude-bus path to put in hook commands (default: \"$HOME/.local/bin/claude-bus\" if installed there)")
 	c.Flags().StringVar(&settingsPath, "settings", "", "settings file to edit (overrides --user/--project location)")
 	return c

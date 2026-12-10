@@ -60,6 +60,10 @@ type Runner struct {
 	StateDir string
 	Log      io.Writer
 	Host     string
+	// WatchMax and WatchChunk override the watcher's lifetime and long-poll
+	// length (tests).
+	WatchMax   time.Duration
+	WatchChunk time.Duration
 }
 
 // NewRunner builds a runner from the environment.
@@ -555,6 +559,7 @@ func (r *Runner) stop(in Input) (string, error) {
 func (r *Runner) sessionEnd(in Input) error {
 	err := r.client(time.Second).End(context.Background(), in.SessionID, "end:"+in.Reason)
 	_ = os.Remove(r.statePath(in.SessionID))
+	_ = os.Remove(r.watchPath(in.SessionID)) // the watcher sees this and exits
 	if client.IsNotFound(err) {
 		return nil
 	}

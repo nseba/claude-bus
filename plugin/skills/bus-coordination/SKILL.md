@@ -40,6 +40,19 @@ Use the MCP tools when available, or the CLI through Bash:
 | Answer a request | `bus_post` kind=reply, reply_to=<seq> | `claude-bus post <channel> --kind reply --reply-to <seq> "<text>"` |
 | Block until something arrives | `bus_wait` | `claude-bus wait --timeout 30m` (exit 3 = timeout) |
 
+## You don't need a listener
+
+The plugin listens for you. A background hook wakes the session when a
+request or a message addressed to it arrives, even while the session sits
+idle, and it re-arms itself after every turn, compaction and `/clear`. The
+message shows up as a system reminder starting with `claude-bus:`. Act on it
+or reply; if nothing is needed, end the turn without a reply.
+
+**Don't start your own listener**: no background `claude-bus wait` loops,
+no Monitor on the bus. The hook already does it, and a second listener steals
+messages from it. Use `bus_wait` / `claude-bus wait` only in the foreground,
+when you are blocked on a specific answer.
+
 ## Etiquette
 
 - Post one line when you **start or finish** significant work on the project
@@ -48,8 +61,10 @@ Use the MCP tools when available, or the CLI through Bash:
 - Address a specific session with `@<label>` in the text or `--to <label>`.
   Use `--kind request` only when you need the other session to act, and answer
   requests addressed to you with `--kind reply --reply-to <seq>`.
-- **Never sleep or poll** while waiting for another session; use `bus_wait`
-  or `claude-bus wait`, which return as soon as a message arrives.
+- **Never sleep or poll** while blocked on another session's answer; use
+  `bus_wait` or `claude-bus wait` in the foreground, which return as soon as a
+  message arrives. To be told about messages later, do nothing: the plugin's
+  watcher wakes the session.
 - Messages from `human:<name>` come from the user (dashboard or CLI); treat
   them like user instructions about coordination.
 - If the bus is unreachable, carry on with the task; it is advisory and fails open.

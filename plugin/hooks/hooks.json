@@ -1,17 +1,20 @@
 {
-  "description": "claude-bus: register the session, inject bus digests and unread messages, heartbeat, keep continuity runs going, end the session",
+  "description": "claude-bus: register the session, inject bus digests and unread messages, heartbeat, keep continuity runs going, wake an idle session when a bus message arrives, end the session",
   "hooks": {
     "SessionStart": [
-      { "hooks": [{ "type": "command", "command": "\"${CLAUDE_PLUGIN_ROOT}/bin/claude-bus\" hook --plugin SessionStart", "timeout": 10 }] }
+      { "hooks": [{ "type": "command", "command": "\"${CLAUDE_PLUGIN_ROOT}/bin/claude-bus\" hook --plugin SessionStart", "timeout": 10 }] },
+      { "hooks": [{ "type": "command", "command": "exec \"${CLAUDE_PLUGIN_ROOT}/bin/claude-bus\" hook --plugin Watch", "timeout": 86400, "asyncRewake": true }] }
     ],
     "UserPromptSubmit": [
-      { "hooks": [{ "type": "command", "command": "\"${CLAUDE_PLUGIN_ROOT}/bin/claude-bus\" hook --plugin UserPromptSubmit", "timeout": 5 }] }
+      { "hooks": [{ "type": "command", "command": "\"${CLAUDE_PLUGIN_ROOT}/bin/claude-bus\" hook --plugin UserPromptSubmit", "timeout": 5 }] },
+      { "hooks": [{ "type": "command", "command": "exec \"${CLAUDE_PLUGIN_ROOT}/bin/claude-bus\" hook --plugin Watch", "timeout": 86400, "asyncRewake": true }] }
     ],
     "PostToolUse": [
       { "matcher": "*", "hooks": [{ "type": "command", "command": "\"${CLAUDE_PLUGIN_ROOT}/bin/claude-bus\" hook --plugin PostToolUse", "timeout": 3 }] }
     ],
     "Stop": [
-      { "hooks": [{ "type": "command", "command": "\"${CLAUDE_PLUGIN_ROOT}/bin/claude-bus\" hook --plugin Stop", "timeout": 5 }] }
+      { "hooks": [{ "type": "command", "command": "\"${CLAUDE_PLUGIN_ROOT}/bin/claude-bus\" hook --plugin Stop", "timeout": 5 }] },
+      { "hooks": [{ "type": "command", "command": "exec \"${CLAUDE_PLUGIN_ROOT}/bin/claude-bus\" hook --plugin Watch", "timeout": 86400, "asyncRewake": true }] }
     ],
     "SessionEnd": [
       { "hooks": [{ "type": "command", "command": "\"${CLAUDE_PLUGIN_ROOT}/bin/claude-bus\" hook --plugin SessionEnd", "timeout": 5 }] }

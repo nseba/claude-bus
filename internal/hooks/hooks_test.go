@@ -24,23 +24,71 @@ func TestMergeHooksPreservesOthersAndIsIdempotent(t *testing.T) {
 	if s["model"] != "opus" {
 		t.Fatal("unrelated setting lost")
 	}
+	watched := map[string]bool{"SessionStart": true, "UserPromptSubmit": true, "Stop": true}
 	for _, ev := range []string{"SessionStart", "UserPromptSubmit", "PostToolUse", "Stop", "SessionEnd"} {
-		groups := h[ev].([]any)
-		last := groups[len(groups)-1].(map[string]any)
-		cmd := last["hooks"].([]any)[0].(map[string]any)["command"].(string)
-		if cmd != "/usr/local/bin/claude-bus hook "+ev {
-			t.Fatalf("%s: %q", ev, cmd)
-		}
-		if ev == "UserPromptSubmit" || ev == "Stop" {
-			if _, ok := last["matcher"]; ok {
+		var cmds []string
+		for _, g := range h[ev].([]any) {
+			gm := g.(map[string]any)
+			hm := gm["hooks"].([]any)[0].(map[string]any)
+			cmd := hm["command"].(string)
+			if !isOurs(cmd) {
+				continue
+			}
+			cmds = append(cmds, cmd)
+			if (ev == "UserPromptSubmit" || ev == "Stop") && gm["matcher"] != nil {
 				t.Fatalf("%s must not have a matcher", ev)
 			}
+			if strings.HasSuffix(cmd, " Watch") != (hm["asyncRewake"] == true) {
+				t.Fatalf("%s: asyncRewake must be set on Watch only: %v", ev, hm)
+			}
 		}
+		want := []string{"/usr/local/bin/claude-bus hook " + ev}
+		if watched[ev] {
+			want = append(want, "exec /usr/local/bin/claude-bus hook Watch")
+		}
+		if strings.Join(cmds, "|") != strings.Join(want, "|") {
+			t.Fatalf("%s: %q, want %q", ev, cmds, want)
+		}
+	}
+	if !HasHooks(s) || !HasHook(s, "Watch") || !HasHook(s, "Stop") {
+		t.Fatal("Has*Hook")
 	}
 	s = RemoveHooks(s)
 	h = s["hooks"].(map[string]any)
 	if len(h) != 1 || len(h["PostToolUse"].([]any)) != 1 {
 		t.Fatalf("remove: %+v", h)
+	}
+}
+
+func TestHasWatchHookOnOlderInstall(t *testing.T) {
+	old := map[string]any{"hooks": map[string]any{"Stop": []any{map[string]any{"hooks": []any{
+		map[string]any{"type": "command", "command": "/x/claude-bus hook Stop"}}}}}}
+	if !HasHooks(old) || HasHook(old, "Watch") {
+		t.Fatal("an install-hooks from before Watch must not silence the plugin's watcher")
+	}
+}
+
+func TestMergeOnlyWatch(t *testing.T) {
+	s := map[string]any{"hooks": map[string]any{"Stop": []any{
+		map[string]any{"hooks": []any{map[string]any{"type": "command", "command": "other-tool"}}},
+	}}}
+	s = MergeHooks(MergeHooks(s, PortableBin, "Watch"), PortableBin, "Watch") // twice: no duplicates
+	h := s["hooks"].(map[string]any)
+	if !HasHook(s, "Watch") || HasHook(s, "Stop") || HasHook(s, "SessionStart") || h["PostToolUse"] != nil || h["SessionEnd"] != nil {
+		t.Fatalf("only Watch: %v", h)
+	}
+	if n := len(h["Stop"].([]any)); n != 2 {
+		t.Fatalf("Stop groups: %d", n)
+	}
+	// A full install next to it keeps a single Watch per event.
+	s = MergeHooks(s, PortableBin)
+	if n := len(s["hooks"].(map[string]any)["Stop"].([]any)); n != 3 {
+		t.Fatalf("Stop groups after full merge: %d", n)
+	}
+	// And --only Watch again leaves the full install's other hooks alone.
+	s = MergeHooks(s, PortableBin, "Watch")
+	if !HasHook(s, "Stop") || len(s["hooks"].(map[string]any)["Stop"].([]any)) != 3 {
+		t.Fatalf("only Watch dropped other hooks: %v", s["hooks"])
 	}
 }
 
@@ -62,8 +110,11 @@ func TestPortableHookCommand(t *testing.T) {
 		t.Fatal(c)
 	}
 	s := MergeHooks(MergeHooks(nil, "/old/abs/claude-bus"), PortableBin)
+	if w := HookCommand(PortableBin, "Watch"); w != `[ -x "$HOME/.local/bin/claude-bus" ] || exit 0; exec "$HOME/.local/bin/claude-bus" hook Watch` || !isOurs(w) {
+		t.Fatal(w)
+	}
 	groups := s["hooks"].(map[string]any)["SessionStart"].([]any)
-	if len(groups) != 1 {
+	if len(groups) != 2 {
 		t.Fatalf("switching bin left duplicates: %v", groups)
 	}
 }

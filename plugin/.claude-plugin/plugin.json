@@ -1,6 +1,6 @@
 {
   "name": "session-bus",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Coordinate parallel Claude Code sessions on one machine, on the host and in devcontainers: presence, messages, heavy-work leases, ownership notes and continuity work queues for long autonomous runs, backed by the claude-bus daemon.",
   "author": {
     "name": "nseba"

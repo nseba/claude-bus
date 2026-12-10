@@ -11,18 +11,35 @@ import (
 	"time"
 )
 
-// Events we install, with their timeouts in seconds. SessionEnd's default
-// budget is only 1.5s, so it gets an explicit timeout.
+// Hooks we install: the event, the claude-bus hook it runs, and its timeout
+// in seconds. SessionEnd's default budget is only 1.5s, so it gets an explicit
+// timeout. Watch is the bus listener, an asyncRewake hook started on every
+// event after which the session may sit idle (see watch.go).
 var installEvents = []struct {
 	Event   string
+	Hook    string
 	Matcher string
 	Timeout int
+	Rewake  bool
 }{
-	{"SessionStart", "", 10},
-	{"UserPromptSubmit", "", 5},
-	{"PostToolUse", "*", 3},
-	{"Stop", "", 5},
-	{"SessionEnd", "", 5},
+	{"SessionStart", "SessionStart", "", 10, false},
+	{"SessionStart", "Watch", "", WatchTimeout, true},
+	{"UserPromptSubmit", "UserPromptSubmit", "", 5, false},
+	{"UserPromptSubmit", "Watch", "", WatchTimeout, true},
+	{"PostToolUse", "PostToolUse", "*", 3, false},
+	{"Stop", "Stop", "", 5, false},
+	{"Stop", "Watch", "", WatchTimeout, true},
+	{"SessionEnd", "SessionEnd", "", 5, false},
+}
+
+// KnownHook reports whether name is a claude-bus hook install-hooks writes.
+func KnownHook(name string) bool {
+	for _, ev := range installEvents {
+		if ev.Hook == name {
+			return true
+		}
+	}
+	return false
 }
 
 // hookMarker identifies entries we own when merging.
@@ -37,7 +54,16 @@ const PortableBin = "$HOME/.local/bin/claude-bus"
 // HookCommand returns the command line for an event. A $HOME-relative binary
 // is double-quoted so it expands, and guarded so a machine without the binary
 // stays silent instead of reporting a hook error.
+//
+// Watch has to keep its exit code and stderr (exit 2 wakes the session with
+// stderr as the message), so its guard is a test instead of `|| true`.
 func HookCommand(bin, event string) string {
+	if event == "Watch" {
+		if strings.HasPrefix(bin, "$HOME/") {
+			return `[ -x "` + bin + `" ] || exit 0; exec "` + bin + `"` + hookMarker + event
+		}
+		return "exec " + shellQuote(bin) + hookMarker + event
+	}
 	if strings.HasPrefix(bin, "$HOME/") {
 		return `"` + bin + `"` + hookMarker + event + " 2>/dev/null || true"
 	}
@@ -51,14 +77,35 @@ func shellQuote(s string) string {
 	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
 }
 
-var oursRe = regexp.MustCompile(`claude-bus['"]? hook (SessionStart|UserPromptSubmit|PostToolUse|Stop|SessionEnd)\b`)
+var oursRe = regexp.MustCompile(`claude-bus['"]? hook (SessionStart|UserPromptSubmit|PostToolUse|Stop|SessionEnd|Watch)\b`)
 
 // isOurs reports whether a hook command was written by claude-bus.
 func isOurs(cmd string) bool { return oursRe.MatchString(cmd) }
 
+// ourHook returns the claude-bus hook a command runs ("" if it isn't ours).
+func ourHook(cmd string) string {
+	if m := oursRe.FindStringSubmatch(cmd); m != nil {
+		return m[1]
+	}
+	return ""
+}
+
 // MergeHooks adds our hook entries to a settings document, replacing any
-// previous claude-bus entries and leaving everything else untouched.
-func MergeHooks(settings map[string]any, bin string) map[string]any {
+// previous claude-bus entries and leaving everything else untouched. With
+// only, it installs (and replaces) just those claude-bus hooks, such as
+// "Watch", and keeps the other claude-bus entries as they are.
+func MergeHooks(settings map[string]any, bin string, only ...string) map[string]any {
+	want := func(hook string) bool {
+		if len(only) == 0 {
+			return hook != ""
+		}
+		for _, o := range only {
+			if o == hook {
+				return true
+			}
+		}
+		return false
+	}
 	if settings == nil {
 		settings = map[string]any{}
 	}
@@ -66,40 +113,57 @@ func MergeHooks(settings map[string]any, bin string) map[string]any {
 	if hooks == nil {
 		hooks = map[string]any{}
 	}
+	stripped := map[string]bool{}
 	for _, ev := range installEvents {
-		groups, _ := hooks[ev.Event].([]any)
-		var kept []any
-		for _, g := range groups {
-			gm, ok := g.(map[string]any)
-			if !ok {
-				kept = append(kept, g)
-				continue
-			}
-			hs, _ := gm["hooks"].([]any)
-			keepH := []any{}
-			for _, h := range hs {
-				hm, _ := h.(map[string]any)
-				if c, _ := hm["command"].(string); hm != nil && isOurs(c) {
-					continue
-				}
-				keepH = append(keepH, h)
-			}
-			if len(keepH) == 0 && len(hs) > 0 {
-				continue // group only contained our hook
-			}
-			gm["hooks"] = keepH
-			kept = append(kept, gm)
+		if !want(ev.Hook) {
+			continue
 		}
-		entry := map[string]any{
-			"hooks": []any{map[string]any{"type": "command", "command": HookCommand(bin, ev.Event), "timeout": ev.Timeout}},
+		if !stripped[ev.Event] {
+			stripped[ev.Event] = true
+			hooks[ev.Event] = stripOurs(hooks[ev.Event], func(cmd string) bool { return want(ourHook(cmd)) })
 		}
+		h := map[string]any{"type": "command", "command": HookCommand(bin, ev.Hook), "timeout": ev.Timeout}
+		if ev.Rewake {
+			h["asyncRewake"] = true
+		}
+		entry := map[string]any{"hooks": []any{h}}
 		if ev.Matcher != "" {
 			entry["matcher"] = ev.Matcher
 		}
-		hooks[ev.Event] = append(kept, entry)
+		groups, _ := hooks[ev.Event].([]any)
+		hooks[ev.Event] = append(groups, entry)
 	}
 	settings["hooks"] = hooks
 	return settings
+}
+
+// stripOurs removes the claude-bus hooks that match from one event's groups,
+// dropping groups that only held those.
+func stripOurs(v any, match func(cmd string) bool) []any {
+	groups, _ := v.([]any)
+	var kept []any
+	for _, g := range groups {
+		gm, ok := g.(map[string]any)
+		if !ok {
+			kept = append(kept, g)
+			continue
+		}
+		hs, _ := gm["hooks"].([]any)
+		keepH := []any{}
+		for _, h := range hs {
+			hm, _ := h.(map[string]any)
+			if c, _ := hm["command"].(string); hm != nil && match(c) {
+				continue
+			}
+			keepH = append(keepH, h)
+		}
+		if len(keepH) == 0 && len(hs) > 0 {
+			continue // group only contained our hook
+		}
+		gm["hooks"] = keepH
+		kept = append(kept, gm)
+	}
+	return kept
 }
 
 // RemoveHooks strips claude-bus hook entries.
@@ -204,9 +268,17 @@ func MCPServerConfig(bin, url string) map[string]any {
 	}
 }
 
+// HasHook reports whether a settings document has a claude-bus entry that
+// runs the given hook (SessionStart, ..., Watch).
+func HasHook(settings map[string]any, hook string) bool {
+	return hasOurs(settings, func(cmd string) bool { return ourHook(cmd) == hook })
+}
+
 // HasHooks reports whether a settings document already contains claude-bus
 // hook entries (installed with install-hooks).
-func HasHooks(settings map[string]any) bool {
+func HasHooks(settings map[string]any) bool { return hasOurs(settings, isOurs) }
+
+func hasOurs(settings map[string]any, match func(string) bool) bool {
 	hooks, _ := settings["hooks"].(map[string]any)
 	for _, v := range hooks {
 		groups, _ := v.([]any)
@@ -215,7 +287,7 @@ func HasHooks(settings map[string]any) bool {
 			hs, _ := gm["hooks"].([]any)
 			for _, h := range hs {
 				hm, _ := h.(map[string]any)
-				if c, _ := hm["command"].(string); isOurs(c) {
+				if c, _ := hm["command"].(string); match(c) {
 					return true
 				}
 			}
